@@ -1,10 +1,18 @@
+import 'package:flutter/foundation.dart';
+
 import '../localization/form_localizations.dart';
 import '../models/validator_config.dart';
+import '../utils/json_utils.dart';
 
 /// Signature of a programmatic custom validator. Return an error message or
 /// `null` when valid.
-typedef CustomValidatorFn = String? Function(
-    Object? value, Map<String, dynamic> formData);
+typedef CustomValidatorFn =
+    String? Function(Object? value, Map<String, dynamic> formData);
+
+/// Signature of an async validator, for example a server-side check. Return
+/// an error message or `null` when valid.
+typedef AsyncValidatorFn =
+    Future<String?> Function(Object? value, Map<String, dynamic> formData);
 
 /// Strategy interface: one validator = one rule.
 abstract class FieldValidator {
@@ -17,7 +25,30 @@ abstract class FieldValidator {
   /// Validates [value]; [formData] enables cross-field rules; returns an
   /// error message or `null` when valid.
   String? validate(
-      Object? value, Map<String, dynamic> formData, FormLocalizations l10n);
+    Object? value,
+    Map<String, dynamic> formData,
+    FormLocalizations l10n,
+  );
+
+  static final Map<String, RegExp?> _patterns = {};
+
+  /// Compiles [source] once and caches it; null when it is not a valid
+  /// regular expression.
+  static RegExp? tryPattern(Object? source) {
+    final key = source.toString();
+    if (_patterns.containsKey(key)) return _patterns[key];
+    if (_patterns.length >= 200) _patterns.clear();
+    RegExp? compiled;
+    try {
+      compiled = RegExp(key);
+    } on FormatException {
+      assert(() {
+        debugPrint('json_form_engine: invalid regex "$key" was ignored.');
+        return true;
+      }());
+    }
+    return _patterns[key] = compiled;
+  }
 
   /// True when [value] counts as empty (non-required validators skip empties).
   static bool isEmpty(Object? value) =>
@@ -33,11 +64,13 @@ class RequiredValidator extends FieldValidator {
   const RequiredValidator(super.config);
 
   @override
-  String? validate(Object? value, Map<String, dynamic> formData,
-          FormLocalizations l10n) =>
-      FieldValidator.isEmpty(value) || value == false
-          ? config.message ?? l10n.message('required')
-          : null;
+  String? validate(
+    Object? value,
+    Map<String, dynamic> formData,
+    FormLocalizations l10n,
+  ) => FieldValidator.isEmpty(value) || value == false
+      ? config.message ?? l10n.message('required')
+      : null;
 }
 
 /// Base for regex-driven format validators.
@@ -52,7 +85,10 @@ abstract class _PatternValidator extends FieldValidator {
 
   @override
   String? validate(
-      Object? value, Map<String, dynamic> formData, FormLocalizations l10n) {
+    Object? value,
+    Map<String, dynamic> formData,
+    FormLocalizations l10n,
+  ) {
     if (FieldValidator.isEmpty(value)) return null;
     return pattern.hasMatch(value.toString())
         ? null
@@ -65,7 +101,8 @@ class EmailValidator extends _PatternValidator {
   /// Creates an email validator.
   const EmailValidator(super.config);
   @override
-  RegExp get pattern => RegExp(r'^[\w.+-]+@[a-zA-Z\d-]+(\.[a-zA-Z\d-]+)+$');
+  RegExp get pattern => _pattern;
+  static final _pattern = RegExp(r'^[\w.+-]+@[a-zA-Z\d-]+(\.[a-zA-Z\d-]+)+$');
   @override
   String get messageKey => 'email';
 }
@@ -75,7 +112,8 @@ class PhoneValidator extends _PatternValidator {
   /// Creates a phone validator.
   const PhoneValidator(super.config);
   @override
-  RegExp get pattern => RegExp(r'^\+?[\d\s\-()]{7,15}$');
+  RegExp get pattern => _pattern;
+  static final _pattern = RegExp(r'^\+?[\d\s\-()]{7,15}$');
   @override
   String get messageKey => 'phone';
 }
@@ -85,8 +123,10 @@ class UrlValidator extends _PatternValidator {
   /// Creates a URL validator.
   const UrlValidator(super.config);
   @override
-  RegExp get pattern =>
-      RegExp(r'^(https?://)?[\w-]+(\.[\w-]+)+([/?#][^\s]*)?$');
+  RegExp get pattern => _pattern;
+  static final _pattern = RegExp(
+    r'^(https?://)?[\w-]+(\.[\w-]+)+([/?#][^\s]*)?$',
+  );
   @override
   String get messageKey => 'url';
 }
@@ -97,7 +137,10 @@ class NumberValidator extends FieldValidator {
   const NumberValidator(super.config);
   @override
   String? validate(
-      Object? value, Map<String, dynamic> formData, FormLocalizations l10n) {
+    Object? value,
+    Map<String, dynamic> formData,
+    FormLocalizations l10n,
+  ) {
     if (FieldValidator.isEmpty(value)) return null;
     if (value is int) return null;
     return int.tryParse(value.toString()) == null
@@ -112,7 +155,10 @@ class DecimalValidator extends FieldValidator {
   const DecimalValidator(super.config);
   @override
   String? validate(
-      Object? value, Map<String, dynamic> formData, FormLocalizations l10n) {
+    Object? value,
+    Map<String, dynamic> formData,
+    FormLocalizations l10n,
+  ) {
     if (FieldValidator.isEmpty(value)) return null;
     if (value is num) return null;
     return double.tryParse(value.toString()) == null
@@ -127,10 +173,13 @@ class MinValidator extends FieldValidator {
   const MinValidator(super.config);
   @override
   String? validate(
-      Object? value, Map<String, dynamic> formData, FormLocalizations l10n) {
+    Object? value,
+    Map<String, dynamic> formData,
+    FormLocalizations l10n,
+  ) {
     if (FieldValidator.isEmpty(value)) return null;
     final n = value is num ? value : num.tryParse(value.toString());
-    final min = config.value as num? ?? 0;
+    final min = asJsonNum(config.value) ?? 0;
     return (n == null || n < min)
         ? config.message ?? l10n.message('min', value: min)
         : null;
@@ -143,10 +192,13 @@ class MaxValidator extends FieldValidator {
   const MaxValidator(super.config);
   @override
   String? validate(
-      Object? value, Map<String, dynamic> formData, FormLocalizations l10n) {
+    Object? value,
+    Map<String, dynamic> formData,
+    FormLocalizations l10n,
+  ) {
     if (FieldValidator.isEmpty(value)) return null;
     final n = value is num ? value : num.tryParse(value.toString());
-    final max = config.value as num? ?? 0;
+    final max = asJsonNum(config.value) ?? 0;
     return (n == null || n > max)
         ? config.message ?? l10n.message('max', value: max)
         : null;
@@ -159,9 +211,12 @@ class MinLengthValidator extends FieldValidator {
   const MinLengthValidator(super.config);
   @override
   String? validate(
-      Object? value, Map<String, dynamic> formData, FormLocalizations l10n) {
+    Object? value,
+    Map<String, dynamic> formData,
+    FormLocalizations l10n,
+  ) {
     if (FieldValidator.isEmpty(value)) return null;
-    final len = (config.value as num?)?.toInt() ?? 0;
+    final len = asJsonNum(config.value)?.toInt() ?? 0;
     return value.toString().length < len
         ? config.message ?? l10n.message('minLength', value: len)
         : null;
@@ -174,9 +229,12 @@ class MaxLengthValidator extends FieldValidator {
   const MaxLengthValidator(super.config);
   @override
   String? validate(
-      Object? value, Map<String, dynamic> formData, FormLocalizations l10n) {
+    Object? value,
+    Map<String, dynamic> formData,
+    FormLocalizations l10n,
+  ) {
     if (FieldValidator.isEmpty(value)) return null;
-    final len = (config.value as num?)?.toInt() ?? 0;
+    final len = asJsonNum(config.value)?.toInt() ?? 0;
     return value.toString().length > len
         ? config.message ?? l10n.message('maxLength', value: len)
         : null;
@@ -189,9 +247,13 @@ class RegexValidator extends FieldValidator {
   const RegexValidator(super.config);
   @override
   String? validate(
-      Object? value, Map<String, dynamic> formData, FormLocalizations l10n) {
+    Object? value,
+    Map<String, dynamic> formData,
+    FormLocalizations l10n,
+  ) {
     if (FieldValidator.isEmpty(value)) return null;
-    return RegExp(config.value.toString()).hasMatch(value.toString())
+    final pattern = FieldValidator.tryPattern(config.value);
+    return pattern == null || pattern.hasMatch(value.toString())
         ? null
         : config.message ?? l10n.message('regex');
   }
@@ -202,11 +264,13 @@ class MatchFieldValidator extends FieldValidator {
   /// Creates a match-field validator.
   const MatchFieldValidator(super.config);
   @override
-  String? validate(Object? value, Map<String, dynamic> formData,
-          FormLocalizations l10n) =>
-      value == formData[config.value.toString()]
-          ? null
-          : config.message ?? l10n.message('matchField');
+  String? validate(
+    Object? value,
+    Map<String, dynamic> formData,
+    FormLocalizations l10n,
+  ) => value == formData[config.value.toString()]
+      ? null
+      : config.message ?? l10n.message('matchField');
 }
 
 /// `{"type": "passwordStrength"}` — upper + lower + digit + symbol, min 8.
@@ -215,11 +279,15 @@ class PasswordStrengthValidator extends FieldValidator {
   const PasswordStrengthValidator(super.config);
   @override
   String? validate(
-      Object? value, Map<String, dynamic> formData, FormLocalizations l10n) {
+    Object? value,
+    Map<String, dynamic> formData,
+    FormLocalizations l10n,
+  ) {
     if (FieldValidator.isEmpty(value)) return null;
     final s = value.toString();
-    final minLen = (config.value as num?)?.toInt() ?? 8;
-    final strong = s.length >= minLen &&
+    final minLen = asJsonNum(config.value)?.toInt() ?? 8;
+    final strong =
+        s.length >= minLen &&
         RegExp('[A-Z]').hasMatch(s) &&
         RegExp('[a-z]').hasMatch(s) &&
         RegExp(r'\d').hasMatch(s) &&
@@ -237,7 +305,9 @@ class CustomValidator extends FieldValidator {
   final CustomValidatorFn fn;
 
   @override
-  String? validate(Object? value, Map<String, dynamic> formData,
-          FormLocalizations l10n) =>
-      fn(value, formData);
+  String? validate(
+    Object? value,
+    Map<String, dynamic> formData,
+    FormLocalizations l10n,
+  ) => fn(value, formData);
 }

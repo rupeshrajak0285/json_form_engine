@@ -5,22 +5,50 @@ import 'package:flutter/material.dart';
 
 void main() => runApp(const DemoApp());
 
+/// App-wide light / dark switch; the forms follow it automatically.
+final themeMode = ValueNotifier<ThemeMode>(ThemeMode.system);
+
 /// Root demo app.
 class DemoApp extends StatelessWidget {
   /// Creates the demo app.
   const DemoApp({super.key});
 
+  ThemeData _theme(Brightness brightness) => ThemeData(
+    colorSchemeSeed: Colors.indigo,
+    brightness: brightness,
+    inputDecorationTheme: const InputDecorationTheme(
+      border: OutlineInputBorder(),
+    ),
+  );
+
   @override
-  Widget build(BuildContext context) => MaterialApp(
-        title: 'json_form_engine demo',
-        theme: ThemeData(
-          colorSchemeSeed: Colors.indigo,
-          useMaterial3: true,
-          inputDecorationTheme:
-              const InputDecorationTheme(border: OutlineInputBorder()),
-        ),
-        home: const HomePage(),
-      );
+  Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
+    valueListenable: themeMode,
+    builder: (context, mode, _) => MaterialApp(
+      title: 'json_form_engine demo',
+      theme: _theme(Brightness.light),
+      darkTheme: _theme(Brightness.dark),
+      themeMode: mode,
+      home: const HomePage(),
+    ),
+  );
+}
+
+/// Toggles between light and dark.
+class ThemeToggle extends StatelessWidget {
+  /// Creates the toggle.
+  const ThemeToggle({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return IconButton(
+      icon: Icon(isDark ? Icons.light_mode : Icons.dark_mode),
+      tooltip: isDark ? 'Light theme' : 'Dark theme',
+      onPressed: () =>
+          themeMode.value = isDark ? ThemeMode.light : ThemeMode.dark,
+    );
+  }
 }
 
 /// Landing page so the form is pushed as a route (demonstrates the
@@ -32,7 +60,10 @@ class HomePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('json_form_engine')),
+      appBar: AppBar(
+        title: const Text('json_form_engine'),
+        actions: const [ThemeToggle()],
+      ),
       body: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -43,6 +74,15 @@ class HomePage extends StatelessWidget {
               onPressed: () => Navigator.push(
                 context,
                 MaterialPageRoute<void>(builder: (_) => const DemoFormPage()),
+              ),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.receipt_long),
+              label: const Text('Order (rows, totals, columns)'),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(builder: (_) => const OrderPage()),
               ),
             ),
             const SizedBox(height: 12),
@@ -141,10 +181,7 @@ const _registrationJson = {
       'label': 'State',
       'optionsUrl': 'demo://states',
       'dependsOn': ['country'],
-      'visibleWhen': {
-        'field': 'country',
-        'operator': 'isNotEmpty',
-      },
+      'visibleWhen': {'field': 'country', 'operator': 'isNotEmpty'},
     },
     {
       'type': 'text',
@@ -198,11 +235,7 @@ const _registrationJson = {
       'label': 'Resume (PDF)',
       'extensions': ['pdf'],
     },
-    {
-      'type': 'switch',
-      'id': 'newsletter',
-      'label': 'Subscribe to newsletter',
-    },
+    {'type': 'switch', 'id': 'newsletter', 'label': 'Subscribe to newsletter'},
     {
       'type': 'checkbox',
       'id': 'terms',
@@ -236,13 +269,15 @@ class _DemoFormPageState extends State<DemoFormPage> {
 
   /// The same form JSON restyled at runtime — values survive the re-parse.
   Map<String, dynamic> get _json => {
-        ..._registrationJson,
-        'style': {
-          'variant': _variant,
-          if (_variant == 'filled') 'fillColor': '#EEF0FB',
-          if (_variant == 'rounded') 'borderColor': '#3F51B5',
-        },
-      };
+    ..._registrationJson,
+    'style': {
+      'variant': _variant,
+      // A light / dark pair and a theme role: both adapt to the theme.
+      if (_variant == 'filled')
+        'fillColor': {'light': '#EEF0FB', 'dark': '#23263A'},
+      if (_variant == 'rounded') 'borderColor': 'primary',
+    },
+  };
 
   @override
   void initState() {
@@ -269,8 +304,10 @@ class _DemoFormPageState extends State<DemoFormPage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-            widget.initialData == null ? 'Registration' : 'Edit Registration'),
+          widget.initialData == null ? 'Registration' : 'Edit Registration',
+        ),
         actions: [
+          const ThemeToggle(),
           PopupMenuButton<String>(
             icon: const Icon(Icons.palette_outlined),
             tooltip: 'Field style',
@@ -308,4 +345,98 @@ class _DemoFormPageState extends State<DemoFormPage> {
       ),
     );
   }
+}
+
+/// Order form: responsive columns, repeating rows, computed totals and its
+/// own light / dark palette, all from JSON.
+class OrderPage extends StatefulWidget {
+  /// Creates the page.
+  const OrderPage({super.key});
+
+  @override
+  State<OrderPage> createState() => _OrderPageState();
+}
+
+class _OrderPageState extends State<OrderPage> {
+  final _controller = DynamicFormController();
+
+  static const _json = {
+    'theme': {
+      'seedColor': '#00796B',
+      'light': {
+        'style': {'variant': 'filled'},
+      },
+      'dark': {
+        'seedColor': '#80CBC4',
+        'style': {'variant': 'filled'},
+      },
+    },
+    'columns': {'compact': 1, 'medium': 2},
+    'submitLabel': 'Place order',
+    'fields': [
+      {'type': 'text', 'id': 'customer', 'label': 'Customer', 'required': true},
+      {
+        'type': 'date',
+        'id': 'delivery',
+        'label': 'Delivery date',
+        'firstDate': 'today',
+        'lastDate': '+30',
+      },
+      {
+        'type': 'repeater',
+        'id': 'items',
+        'label': 'Items',
+        'minItems': 1,
+        'itemLabel': 'Item {index}',
+        'addLabel': 'Add item',
+        'columns': {'compact': 1, 'medium': 3},
+        'fields': [
+          {'type': 'text', 'id': 'name', 'label': 'Name', 'required': true},
+          {'type': 'number', 'id': 'qty', 'label': 'Qty', 'initialValue': 1},
+          {'type': 'decimal', 'id': 'price', 'label': 'Price'},
+          {
+            'type': 'decimal',
+            'id': 'amount',
+            'label': 'Amount',
+            'compute': 'qty * price',
+            'span': 3,
+          },
+        ],
+      },
+      {
+        'type': 'decimal',
+        'id': 'total',
+        'label': 'Total',
+        'compute': 'round(sum(items.amount), 2)',
+      },
+      {
+        'type': 'textarea',
+        'id': 'approval',
+        'label': 'Approval note',
+        'rows': 1,
+        'visibleWhen': 'total > 1000',
+        'requiredWhen': 'total > 1000',
+      },
+    ],
+  };
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Order'), actions: const [ThemeToggle()]),
+    body: DynamicForm(
+      controller: _controller,
+      json: _json,
+      padding: const EdgeInsets.all(16),
+      showSubmitButton: true,
+      onSubmit: (data) => ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$data'))),
+    ),
+  );
 }

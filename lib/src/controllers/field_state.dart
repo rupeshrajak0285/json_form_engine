@@ -2,22 +2,27 @@ import 'package:flutter/widgets.dart';
 
 import '../models/field_config.dart';
 import '../models/option_item.dart';
+import 'repeater_controller.dart';
 
 /// Mutable runtime state of one field. Each aspect is its own
 /// [ValueNotifier], so only widgets listening to the changed aspect rebuild.
 class FieldRuntimeState {
   /// Creates runtime state from a config.
   FieldRuntimeState(this.config)
-      : value =
-            ValueNotifier<Object?>(config.initialValue ?? config.defaultValue),
-        error = ValueNotifier<String?>(null),
-        visible = ValueNotifier<bool>(config.visible),
-        enabled = ValueNotifier<bool>(config.enabled),
-        required = ValueNotifier<bool>(config.required ||
-            config.validators.any((v) => v.type == 'required')),
-        options = ValueNotifier<List<OptionItem>>(config.options),
-        loadingOptions = ValueNotifier<bool>(false),
-        focusNode = FocusNode(debugLabel: config.id);
+    : value = ValueNotifier<Object?>(
+        config.initialValue ?? config.defaultValue,
+      ),
+      error = ValueNotifier<String?>(null),
+      visible = ValueNotifier<bool>(config.visible),
+      enabled = ValueNotifier<bool>(config.enabled),
+      required = ValueNotifier<bool>(
+        config.required || config.validators.any((v) => v.type == 'required'),
+      ),
+      options = ValueNotifier<List<OptionItem>>(config.options),
+      loadingOptions = ValueNotifier<bool>(false),
+      optionsError = ValueNotifier<Object?>(null),
+      validating = ValueNotifier<bool>(false),
+      focusNode = FocusNode(debugLabel: config.id);
 
   /// Static configuration.
   FieldConfig config;
@@ -43,11 +48,23 @@ class FieldRuntimeState {
   /// Whether async options are loading.
   final ValueNotifier<bool> loadingOptions;
 
+  /// Error of the last failed options load (null = none).
+  final ValueNotifier<Object?> optionsError;
+
+  /// Whether an async validator is running.
+  final ValueNotifier<bool> validating;
+
+  /// Rows of a `repeater` field; null for every other type.
+  RepeaterController? repeater;
+
   /// Focus node for [DynamicFormController.focusField].
   final FocusNode focusNode;
 
   /// Releases all notifiers and the focus node.
   void dispose() {
+    repeater?.dispose();
+    optionsError.dispose();
+    validating.dispose();
     value.dispose();
     error.dispose();
     visible.dispose();

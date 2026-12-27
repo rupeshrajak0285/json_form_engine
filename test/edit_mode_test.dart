@@ -37,19 +37,23 @@ void main() {
     });
 
     test('initialData wins over defaultValue; absent keys keep defaults', () {
-      c.attach(FormParser.parse(_formJson),
-          initialData: const {'email': 'x@y.com'});
+      c.attach(
+        FormParser.parse(_formJson),
+        initialData: const {'email': 'x@y.com'},
+      );
       expect(c.getValue('email'), 'x@y.com');
       expect(c.getValue('name'), 'anon', reason: 'default kept');
     });
 
     test('JSON root "data" map prefills (server-driven edit)', () {
-      c.attach(FormParser.parse(const {
-        'data': {'name': 'FromServer'},
-        'fields': [
-          {'type': 'text', 'id': 'name'},
-        ],
-      }));
+      c.attach(
+        FormParser.parse(const {
+          'data': {'name': 'FromServer'},
+          'fields': [
+            {'type': 'text', 'id': 'name'},
+          ],
+        }),
+      );
       expect(c.getValue('name'), 'FromServer');
       expect(c.isDirty, isFalse);
     });
@@ -104,32 +108,36 @@ void main() {
     setUp(() => controller = DynamicFormController());
     tearDown(() => controller.dispose());
 
-    Future<void> pumpEditRoute(WidgetTester tester,
-        {Map<String, dynamic>? initialData}) async {
-      await tester.pumpWidget(MaterialApp(
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: Center(
-              child: ElevatedButton(
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => Scaffold(
-                      appBar: AppBar(title: const Text('Edit')),
-                      body: DynamicForm(
-                        controller: controller,
-                        json: _formJson,
-                        initialData: initialData,
+    Future<void> pumpEditRoute(
+      WidgetTester tester, {
+      Map<String, dynamic>? initialData,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => Scaffold(
+                        appBar: AppBar(title: const Text('Edit')),
+                        body: DynamicForm(
+                          controller: controller,
+                          json: _formJson,
+                          initialData: initialData,
+                        ),
                       ),
                     ),
                   ),
+                  child: const Text('Open'),
                 ),
-                child: const Text('Open'),
               ),
             ),
           ),
         ),
-      ));
+      );
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
     }
@@ -148,8 +156,9 @@ void main() {
       expect(find.text('Open'), findsOneWidget);
     });
 
-    testWidgets('editing a prefilled form arms the discard dialog',
-        (tester) async {
+    testWidgets('editing a prefilled form arms the discard dialog', (
+      tester,
+    ) async {
       await pumpEditRoute(tester, initialData: _record);
       await tester.enterText(find.byType(TextField).first, 'Edited');
       await tester.pump();

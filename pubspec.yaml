@@ -1,8 +1,8 @@
 name: json_form_engine
 description: >-
   JSON-driven dynamic form builder for Flutter: validated, conditional,
-  multi-step forms with 50+ field types, theming, and localization.
-version: 0.3.1
+  multi-step forms with 50+ field types, light/dark theming and localization.
+version: 0.4.0
 homepage: https://github.com/rupeshrajak0285/json_form_engine
 repository: https://github.com/rupeshrajak0285/json_form_engine
 issue_tracker: https://github.com/rupeshrajak0285/json_form_engine/issues
@@ -14,8 +14,8 @@ topics:
   - ui
 
 environment:
-  sdk: ^3.5.0
-  flutter: ">=3.24.0"
+  sdk: ^3.9.0
+  flutter: ">=3.35.0"
 
 dependencies:
   flutter:

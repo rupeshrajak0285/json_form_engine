@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.4.0
+
+**Requires Flutter 3.35 / Dart 3.9** (for `RadioGroup` and other current
+Material APIs). Older Flutter versions keep resolving to 0.3.1.
+
+### Added
+
+- **Light / dark theming from JSON**: a `theme` block with `mode`,
+  `seedColor`, `light` / `dark` palettes, font and spacing;
+  `DynamicForm(theme:, themeMode:)`. Style colors accept theme roles
+  (`"primary"`) and `{"light": ..., "dark": ...}` pairs.
+- **More inputs**: JSON Schema, a plain list of fields, a `FormConfig`, or any
+  record via `FormParser.fromData`.
+- **Computed fields and expressions**: `"compute": "price * qty"`,
+  `"visibleWhen": "age >= 18"`, `FormExpression.registerFunction`.
+- **`repeater` field**: repeating rows with `minItems` / `maxItems`.
+- **Responsive `columns`** with a per-field `span`.
+- **Async validators** with `submitAsync()` and `validateAsync()`.
+- Nested group output (`"nested": true`), translated texts in JSON,
+  `setLocale`, condition operators `notIn`, `between`, `matches` and
+  `registerOperator`, `FieldUtils.registerIcon`, `prefix` / `suffix` texts,
+  relative date limits (`"today"`, `"+30"`), `submitLabel` in JSON, and custom
+  types by name (`{"type": "map_picker"}`), and `DynamicForm(padding:)`.
+
+### Fixed
+
+- Floating labels were cut in half, borders were black in dark mode, and the
+  label of a `filled` field sat on its edge.
+- Date picker crashed when today was outside `firstDate` / `lastDate`,
+  ignored the current time, and stored midnight when the time step was
+  cancelled.
+- Text fields stopped following `setValue` / `reset` after a runtime JSON
+  change; typing `1.` in a decimal field was rewritten.
+- Dropdowns and autocomplete did not follow `setValue` / `reset`.
+- A slow, outdated options response could overwrite a newer one, and loader
+  errors were unhandled.
+- Required fields inside a hidden group blocked submission.
+- Loosely typed JSON (`"true"`, `"3"`), an invalid regex, duplicate ids or
+  duplicate option values no longer crash.
+- `addField` / `removeField` handle the children of groups, and
+  `addField(index:)` renders at that position.
+- Slider family, color picker and selection fields respect `readOnly`; slider
+  values are clamped to their range.
+- Errors inside groups now block the next wizard step.
+- Static fields (`label`, `divider`, …) render without an `id`.
+
+### Changed
+
+- Groups no longer add a `null` entry to the submitted data.
+- Fields in a hidden group are left out of the submitted data.
+- `DynamicForm.json` is compared by content, so an inline map no longer
+  re-attaches the form on every parent rebuild.
+- `clearField` fires `onChanged`.
+- Faster large forms: cached regular expressions, constant-time dirty checks
+  and one shared data map per validation pass.
+
 ## 0.3.1
 
 - Shortened the pubspec `description` to fit pub.dev's 60-180 character

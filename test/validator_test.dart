@@ -3,10 +3,14 @@ import 'package:json_form_engine/json_form_engine.dart';
 
 void main() {
   final l10n = FormLocalizations('en');
-  String? run(String type, Object? value,
-          {Object? param, Map<String, dynamic> data = const {}}) =>
-      ValidatorRegistry.build(ValidatorConfig(type: type, value: param))!
-          .validate(value, data, l10n);
+  String? run(
+    String type,
+    Object? value, {
+    Object? param,
+    Map<String, dynamic> data = const {},
+  }) => ValidatorRegistry.build(
+    ValidatorConfig(type: type, value: param),
+  )!.validate(value, data, l10n);
 
   group('validators', () {
     test('required', () {
@@ -62,13 +66,23 @@ void main() {
 
     test('matchField', () {
       expect(
-          run('matchField', 'secret',
-              param: 'password', data: {'password': 'secret'}),
-          isNull);
+        run(
+          'matchField',
+          'secret',
+          param: 'password',
+          data: {'password': 'secret'},
+        ),
+        isNull,
+      );
       expect(
-          run('matchField', 'other',
-              param: 'password', data: {'password': 'secret'}),
-          isNotNull);
+        run(
+          'matchField',
+          'other',
+          param: 'password',
+          data: {'password': 'secret'},
+        ),
+        isNotNull,
+      );
     });
 
     test('passwordStrength', () {
@@ -78,23 +92,31 @@ void main() {
 
     test('custom message overrides localized default', () {
       final v = ValidatorRegistry.build(
-          const ValidatorConfig(type: 'required', message: 'Custom!'))!;
+        const ValidatorConfig(type: 'required', message: 'Custom!'),
+      )!;
       expect(v.validate(null, const {}, l10n), 'Custom!');
     });
 
     test('localized messages resolve per locale', () {
       expect(
-          FormLocalizations('hi').message('required'), 'यह फ़ील्ड आवश्यक है');
-      expect(FormLocalizations('de').message('minLength', value: 5),
-          contains('5'));
+        FormLocalizations('hi').message('required'),
+        'यह फ़ील्ड आवश्यक है',
+      );
+      expect(
+        FormLocalizations('de').message('minLength', value: 5),
+        contains('5'),
+      );
       expect(FormLocalizations('ar').isRtl, isTrue);
     });
 
     test('registered custom validator works from JSON name', () {
       ValidatorRegistry.register(
-          'even',
-          (cfg) => CustomValidator(cfg,
-              (v, _) => ((v as num?) ?? 1) % 2 == 0 ? null : 'Must be even'));
+        'even',
+        (cfg) => CustomValidator(
+          cfg,
+          (v, _) => ((v as num?) ?? 1) % 2 == 0 ? null : 'Must be even',
+        ),
+      );
       expect(run('even', 3), 'Must be even');
       expect(run('even', 4), isNull);
     });

@@ -5,8 +5,12 @@ import '../models/field_config.dart';
 import '../models/field_type.dart';
 
 /// Builds the widget for one field.
-typedef FieldBuilder = Widget Function(
-    BuildContext context, FieldConfig field, DynamicFormController controller);
+typedef FieldBuilder =
+    Widget Function(
+      BuildContext context,
+      FieldConfig field,
+      DynamicFormController controller,
+    );
 
 /// Factory + registry mapping [FieldType] to widget builders.
 ///
@@ -25,7 +29,7 @@ typedef FieldBuilder = Widget Function(
 /// Custom JSON types use [registerCustom]:
 /// ```dart
 /// FieldFactory.registerCustom('map_picker', builder);
-/// // JSON: {"type": "custom", "customType": "map_picker", ...}
+/// // JSON: {"type": "map_picker", ...}
 /// ```
 class FieldFactory {
   const FieldFactory._();
@@ -48,6 +52,12 @@ class FieldFactory {
       return name != null ? _customBuilders[name] : null;
     }
     return _builders[field.type];
+  }
+
+  /// Removes every registered builder (useful between tests).
+  static void clear() {
+    _builders.clear();
+    _customBuilders.clear();
   }
 
   /// Registers the built-in renderers (called once by [DynamicForm]).

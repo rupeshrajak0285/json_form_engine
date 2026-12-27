@@ -34,8 +34,12 @@ class DynamicFormTheme extends InheritedWidget {
 }
 
 /// Builder that lets apps post-process the auto-generated decoration.
-typedef DecorationBuilder = InputDecoration Function(
-    BuildContext context, Object fieldConfig, InputDecoration decoration);
+typedef DecorationBuilder =
+    InputDecoration Function(
+      BuildContext context,
+      Object fieldConfig,
+      InputDecoration decoration,
+    );
 
 /// Immutable form theme values.
 class DynamicFormThemeData {
@@ -53,10 +57,35 @@ class DynamicFormThemeData {
     this.discardDialogBuilder,
   });
 
+  /// Copies this data, overriding the given values.
+  DynamicFormThemeData copyWith({
+    double? fieldSpacing,
+    bool? useCupertino,
+    bool? dense,
+    Widget Function(BuildContext context, String message)? errorBuilder,
+    WidgetBuilder? loadingBuilder,
+    DecorationBuilder? decorationBuilder,
+    TextStyle? labelStyle,
+    TextStyle? sectionHeaderStyle,
+    FieldStyleConfig? defaultFieldStyle,
+    Future<bool?> Function(BuildContext context)? discardDialogBuilder,
+  }) => DynamicFormThemeData(
+    fieldSpacing: fieldSpacing ?? this.fieldSpacing,
+    useCupertino: useCupertino ?? this.useCupertino,
+    dense: dense ?? this.dense,
+    errorBuilder: errorBuilder ?? this.errorBuilder,
+    loadingBuilder: loadingBuilder ?? this.loadingBuilder,
+    decorationBuilder: decorationBuilder ?? this.decorationBuilder,
+    labelStyle: labelStyle ?? this.labelStyle,
+    sectionHeaderStyle: sectionHeaderStyle ?? this.sectionHeaderStyle,
+    defaultFieldStyle: defaultFieldStyle ?? this.defaultFieldStyle,
+    discardDialogBuilder: discardDialogBuilder ?? this.discardDialogBuilder,
+  );
+
   /// Vertical gap between fields.
   final double fieldSpacing;
 
-  /// Render pickers with Cupertino styling where applicable.
+  /// Reserved for Cupertino-styled pickers; currently has no effect.
   final bool useCupertino;
 
   /// Dense input decorations.

@@ -33,8 +33,9 @@ class _FakePickerAdapter extends MediaPickerAdapter {
     int? limit,
     bool frontCamera = false,
   }) async {
-    calls
-        .add('images(camera:$camera,multiple:$multiple,quality:$imageQuality)');
+    calls.add(
+      'images(camera:$camera,multiple:$multiple,quality:$imageQuality)',
+    );
     return _next();
   }
 
@@ -81,17 +82,22 @@ void main() {
   });
 
   group('image field', () {
-    testWidgets('source both shows gallery/camera sheet and stores the pick',
-        (tester) async {
+    testWidgets('source both shows gallery/camera sheet and stores the pick', (
+      tester,
+    ) async {
       fake.queue.add([_img('/tmp/photo1.png')]);
-      await tester.pumpWidget(_app(DynamicForm(
-        controller: controller,
-        json: const {
-          'fields': [
-            {'type': 'image', 'id': 'avatar', 'label': 'Avatar'},
-          ],
-        },
-      )));
+      await tester.pumpWidget(
+        _app(
+          DynamicForm(
+            controller: controller,
+            json: const {
+              'fields': [
+                {'type': 'image', 'id': 'avatar', 'label': 'Avatar'},
+              ],
+            },
+          ),
+        ),
+      );
 
       await tester.tap(find.byType(DynamicImageField));
       await tester.pumpAndSettle();
@@ -108,14 +114,18 @@ void main() {
 
     testWidgets('camera type picks directly from the camera', (tester) async {
       fake.queue.add([_img('/tmp/shot.jpg')]);
-      await tester.pumpWidget(_app(DynamicForm(
-        controller: controller,
-        json: const {
-          'fields': [
-            {'type': 'camera', 'id': 'selfie', 'label': 'Selfie'},
-          ],
-        },
-      )));
+      await tester.pumpWidget(
+        _app(
+          DynamicForm(
+            controller: controller,
+            json: const {
+              'fields': [
+                {'type': 'camera', 'id': 'selfie', 'label': 'Selfie'},
+              ],
+            },
+          ),
+        ),
+      );
 
       await tester.tap(find.byType(DynamicImageField));
       await tester.pumpAndSettle();
@@ -125,25 +135,30 @@ void main() {
       expect(fake.calls.single, contains('camera:true'));
     });
 
-    testWidgets('multiple appends, respects maxImages and removes',
-        (tester) async {
+    testWidgets('multiple appends, respects maxImages and removes', (
+      tester,
+    ) async {
       fake.queue.add([_img('/a.png'), _img('/b.png')]);
       fake.queue.add([_img('/c.png'), _img('/d.png')]);
-      await tester.pumpWidget(_app(DynamicForm(
-        controller: controller,
-        json: const {
-          'fields': [
-            {
-              'type': 'image',
-              'id': 'photos',
-              'label': 'Photos',
-              'source': 'gallery',
-              'multiple': true,
-              'maxImages': 3,
+      await tester.pumpWidget(
+        _app(
+          DynamicForm(
+            controller: controller,
+            json: const {
+              'fields': [
+                {
+                  'type': 'image',
+                  'id': 'photos',
+                  'label': 'Photos',
+                  'source': 'gallery',
+                  'multiple': true,
+                  'maxImages': 3,
+                },
+              ],
             },
-          ],
-        },
-      )));
+          ),
+        ),
+      );
 
       await tester.tap(find.byType(DynamicImageField));
       await tester.pumpAndSettle();
@@ -162,20 +177,24 @@ void main() {
 
     testWidgets('imageQuality and source gallery pass through', (tester) async {
       fake.queue.add([_img('/q.png')]);
-      await tester.pumpWidget(_app(DynamicForm(
-        controller: controller,
-        json: const {
-          'fields': [
-            {
-              'type': 'image',
-              'id': 'pic',
-              'label': 'Pic',
-              'source': 'gallery',
-              'imageQuality': 60,
+      await tester.pumpWidget(
+        _app(
+          DynamicForm(
+            controller: controller,
+            json: const {
+              'fields': [
+                {
+                  'type': 'image',
+                  'id': 'pic',
+                  'label': 'Pic',
+                  'source': 'gallery',
+                  'imageQuality': 60,
+                },
+              ],
             },
-          ],
-        },
-      )));
+          ),
+        ),
+      );
 
       await tester.tap(find.byType(DynamicImageField));
       await tester.pumpAndSettle();
@@ -183,14 +202,23 @@ void main() {
     });
 
     testWidgets('required image blocks submit and shows error', (tester) async {
-      await tester.pumpWidget(_app(DynamicForm(
-        controller: controller,
-        json: const {
-          'fields': [
-            {'type': 'image', 'id': 'doc', 'label': 'Doc', 'required': true},
-          ],
-        },
-      )));
+      await tester.pumpWidget(
+        _app(
+          DynamicForm(
+            controller: controller,
+            json: const {
+              'fields': [
+                {
+                  'type': 'image',
+                  'id': 'doc',
+                  'label': 'Doc',
+                  'required': true,
+                },
+              ],
+            },
+          ),
+        ),
+      );
 
       expect(controller.validate(), isFalse);
       await tester.pump();
@@ -203,19 +231,23 @@ void main() {
       fake.queue.add([
         const PickedMediaFile(path: '/docs/resume.pdf', name: 'resume.pdf'),
       ]);
-      await tester.pumpWidget(_app(DynamicForm(
-        controller: controller,
-        json: const {
-          'fields': [
-            {
-              'type': 'file',
-              'id': 'resume',
-              'label': 'Resume',
-              'extensions': ['pdf'],
+      await tester.pumpWidget(
+        _app(
+          DynamicForm(
+            controller: controller,
+            json: const {
+              'fields': [
+                {
+                  'type': 'file',
+                  'id': 'resume',
+                  'label': 'Resume',
+                  'extensions': ['pdf'],
+                },
+              ],
             },
-          ],
-        },
-      )));
+          ),
+        ),
+      );
 
       await tester.tap(find.byType(DynamicFileField));
       await tester.pumpAndSettle();
@@ -234,19 +266,23 @@ void main() {
         const PickedMediaFile(path: '/x/a.pdf', name: 'a.pdf'),
         const PickedMediaFile(path: '/x/b.pdf', name: 'b.pdf'),
       ]);
-      await tester.pumpWidget(_app(DynamicForm(
-        controller: controller,
-        json: const {
-          'fields': [
-            {
-              'type': 'file',
-              'id': 'attachments',
-              'label': 'Attachments',
-              'multiple': true,
+      await tester.pumpWidget(
+        _app(
+          DynamicForm(
+            controller: controller,
+            json: const {
+              'fields': [
+                {
+                  'type': 'file',
+                  'id': 'attachments',
+                  'label': 'Attachments',
+                  'multiple': true,
+                },
+              ],
             },
-          ],
-        },
-      )));
+          ),
+        ),
+      );
 
       await tester.tap(find.byType(DynamicFileField));
       await tester.pumpAndSettle();

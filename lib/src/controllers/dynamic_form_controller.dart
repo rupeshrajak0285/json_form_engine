@@ -1,14 +1,17 @@
 import 'package:flutter/widgets.dart';
 import '../conditions/condition_evaluator.dart';
+import '../expressions/form_expression.dart';
 import '../localization/form_localizations.dart';
 import '../models/field_config.dart';
 import '../models/field_type.dart';
 import '../models/form_config.dart';
 import '../models/option_item.dart';
 import '../models/validator_config.dart';
+import '../utils/json_utils.dart';
 import '../validators/field_validator.dart';
 import '../validators/validator_registry.dart';
 import 'field_state.dart';
+import 'repeater_controller.dart';
 
 /// Controls a [DynamicForm]: values, validation, visibility, focus and
 /// runtime mutation of the field list — analogous to a
@@ -25,17 +28,53 @@ class DynamicFormController extends ChangeNotifier {
     String locale = 'en',
     this.optionsLoader,
     Map<String, CustomValidatorFn> customValidators = const {},
-  })  : l10n = FormLocalizations(locale),
-        _customValidators = Map.of(customValidators);
+    Map<String, AsyncValidatorFn> asyncValidators = const {},
+  }) : _l10n = FormLocalizations(locale),
+       _customValidators = Map.of(customValidators),
+       _asyncValidators = Map.of(asyncValidators);
+
+  FormLocalizations _l10n;
 
   /// Localized messages used by validators.
-  final FormLocalizations l10n;
+  FormLocalizations get l10n => _l10n;
+
+  /// Bumped by [setLocale]; an attached [DynamicForm] re-reads its JSON.
+  final ValueNotifier<int> localeRevision = ValueNotifier<int>(0);
+
+  /// Switches the language at runtime. Entered values are kept, and errors
+  /// already shown are translated. An attached [DynamicForm] re-reads its
+  /// JSON, so fields added with [addField] have to be added again.
+  void setLocale(String locale) {
+    if (locale == _l10n.locale) return;
+    final shown = getErrors().keys.toList();
+    _l10n = FormLocalizations(locale);
+    for (final s in _states.values) {
+      s.repeater?.setLocale(locale);
+    }
+    localeRevision.value++;
+    for (final id in shown) {
+      if (hasField(id)) validateField(id);
+    }
+    structureRevision.value++;
+    notifyListeners();
+  }
 
   /// Async loader for dynamic options.
   final OptionsLoader? optionsLoader;
 
   final Map<String, CustomValidatorFn> _customValidators;
+  final Map<String, AsyncValidatorFn> _asyncValidators;
   final Map<String, FieldRuntimeState> _states = {};
+
+  // Child field id -> id of the nested group that holds it.
+  final Map<String, String> _parents = {};
+
+  // Child field id -> id of the group or expansion that shows it.
+  final Map<String, String> _holders = {};
+  List<FieldRuntimeState> _conditional = const [];
+  List<FieldRuntimeState> _computed = const [];
+  final Map<String, int> _optionRequests = {};
+  final Set<String> _dirtyIds = {};
   final List<String> _order = [];
 
   /// Bumped whenever the *structure* changes (field added/removed, form
@@ -47,6 +86,9 @@ class DynamicFormController extends ChangeNotifier {
   /// (attach, [reset], [markClean] or a successful [submit]).
   final ValueNotifier<bool> dirty = ValueNotifier<bool>(false);
 
+  /// Whether [submitAsync] is running.
+  final ValueNotifier<bool> submitting = ValueNotifier<bool>(false);
+
   Map<String, Object?> _cleanSnapshot = {};
 
   FormConfig? _config;
@@ -57,13 +99,16 @@ class DynamicFormController extends ChangeNotifier {
 
   /// Called when any value changes.
   void Function(String fieldId, Object? value, Map<String, dynamic> data)?
-      onChanged;
+  onChanged;
 
   /// Called after every [validate] with the current error map.
   void Function(Map<String, String> errors)? onValidation;
 
   /// Called when [submit] fails validation.
   void Function(Map<String, String> errors)? onError;
+
+  /// Called when loading the options of a field fails.
+  void Function(String fieldId, Object error)? onOptionsError;
 
   /// Called when a field is added at runtime.
   void Function(FieldConfig field)? onFieldAdded;
@@ -82,20 +127,31 @@ class DynamicFormController extends ChangeNotifier {
     final s = _states[id];
     if (s == null) {
       throw ArgumentError(
-          'Unknown field id "$id". Known: ${_order.join(', ')}');
+        'Unknown field id "$id". Known: ${_order.join(', ')}',
+      );
     }
     return s;
   }
+
+  /// Rows of the `repeater` field [id].
+  RepeaterController repeater(String id) =>
+      state(id).repeater ??
+      (throw ArgumentError('Field "$id" is not a repeater.'));
+
+  /// Creates a controller for a nested sub-form that shares this one's
+  /// language, validators and options loader.
+  DynamicFormController createChild() => DynamicFormController(
+    locale: _l10n.locale,
+    optionsLoader: optionsLoader,
+    customValidators: _customValidators,
+    asyncValidators: _asyncValidators,
+  );
 
   /// Whether [id] exists.
   bool hasField(String id) => _states.containsKey(id);
 
   // ---------------------------------------------------------------- attach
 
-  /// Attaches a parsed form. Called automatically by [DynamicForm]; call
-  /// manually for headless usage. Safe to call again with new JSON —
-  /// existing values for surviving field ids are preserved unless
-  /// [preserveValues] is false.
   /// Prefill record for edit-mode forms: field id → value. Merged from the
   /// JSON root `"data"` map and the `initialData` given to [attach] /
   /// [DynamicForm]. [reset] restores these values, and they form the clean
@@ -103,16 +159,36 @@ class DynamicFormController extends ChangeNotifier {
   Map<String, dynamic> get initialData => Map.unmodifiable(_initialData);
   Map<String, dynamic> _initialData = {};
 
-  Object? _initialFor(FieldConfig config) => _initialData.containsKey(config.id)
-      ? _initialData[config.id]
-      : (config.initialValue ?? config.defaultValue);
+  Object? _initialFor(FieldConfig config) {
+    if (_isContainer(config.type)) return null;
+    final found = _find(_initialData, config);
+    return found != null
+        ? found.value
+        : (config.initialValue ?? config.defaultValue);
+  }
+
+  // Reads a field from a record keyed by id, by name, or nested like the
+  // output of getFormData, so submitted data can be loaded back.
+  ({Object? value})? _find(Map<String, dynamic> record, FieldConfig config) {
+    if (record.containsKey(config.id)) return (value: record[config.id]);
+    final key = config.name ?? config.id;
+    final parent = _parents[config.id];
+    if (parent == null) {
+      return record.containsKey(key) ? (value: record[key]) : null;
+    }
+    final box = _find(record, _states[parent]!.config)?.value;
+    return box is Map && box.containsKey(key) ? (value: box[key]) : null;
+  }
 
   /// Attaches a parsed form, optionally prefilled with [initialData] (an
   /// existing record for edit mode). Safe to call again with new JSON —
   /// values *and* the dirty baseline of surviving field ids are preserved
   /// unless [preserveValues] is false.
-  void attach(FormConfig config,
-      {bool preserveValues = true, Map<String, dynamic>? initialData}) {
+  void attach(
+    FormConfig config, {
+    bool preserveValues = true,
+    Map<String, dynamic>? initialData,
+  }) {
     final oldValues = <String, Object?>{
       if (preserveValues)
         for (final id in _order) id: _states[id]!.value.value,
@@ -120,24 +196,28 @@ class DynamicFormController extends ChangeNotifier {
     final oldBaseline = preserveValues
         ? Map<String, Object?>.of(_cleanSnapshot)
         : const <String, Object?>{};
-    for (final s in _states.values) {
-      s.dispose();
-    }
+    // Detach the old states first; widgets still listen to them until the
+    // next build.
+    final oldStates = _states.values.toList();
     _states.clear();
     _order.clear();
+    _parents.clear();
+    _holders.clear();
     _config = config;
     _initialData = {...config.initialData, ...?initialData};
-    for (final field in _flatten(config.allFields)) {
-      _register(field);
+    final fields = _flatten(config.allFields).toList();
+    fields.forEach(_register);
+    for (final field in fields) {
       final s = _states[field.id];
-      if (s == null) continue;
+      if (s == null || !identical(s.config, field)) continue;
       if (oldValues.containsKey(field.id)) {
         s.value.value = oldValues[field.id];
       } else {
         s.value.value = _initialFor(field);
       }
     }
-    _reevaluateConditions();
+    _indexDerived();
+    _reevaluate();
     _loadAsyncOptions();
     // Surviving fields keep their previous baseline so a runtime JSON change
     // (restyle, added field) never silently swallows the dirty state.
@@ -150,6 +230,9 @@ class DynamicFormController extends ChangeNotifier {
     _updateDirty();
     structureRevision.value++;
     notifyListeners();
+    for (final s in oldStates) {
+      s.dispose();
+    }
   }
 
   // ----------------------------------------------------------------- dirty
@@ -162,32 +245,30 @@ class DynamicFormController extends ChangeNotifier {
   /// [submit].
   void markClean() {
     _cleanSnapshot = _valuesSnapshot();
+    _dirtyIds.clear();
     dirty.value = false;
   }
 
-  Map<String, Object?> _valuesSnapshot() =>
-      {for (final id in _order) id: _states[id]!.value.value};
+  Map<String, Object?> _valuesSnapshot() => {
+    for (final id in _order) id: _states[id]!.value.value,
+  };
 
-  void _updateDirty() =>
-      dirty.value = !_deepEquals(_valuesSnapshot(), _cleanSnapshot);
+  void _updateDirty() {
+    _dirtyIds.clear();
+    for (final id in _order) {
+      if (!deepJsonEquals(_states[id]!.value.value, _cleanSnapshot[id])) {
+        _dirtyIds.add(id);
+      }
+    }
+    dirty.value = _dirtyIds.isNotEmpty;
+  }
 
-  static bool _deepEquals(Object? a, Object? b) {
-    if (identical(a, b)) return true;
-    if (a is Map && b is Map) {
-      if (a.length != b.length) return false;
-      for (final key in a.keys) {
-        if (!b.containsKey(key) || !_deepEquals(a[key], b[key])) return false;
-      }
-      return true;
-    }
-    if (a is List && b is List) {
-      if (a.length != b.length) return false;
-      for (var i = 0; i < a.length; i++) {
-        if (!_deepEquals(a[i], b[i])) return false;
-      }
-      return true;
-    }
-    return a == b;
+  // Checks only the changed field, so typing stays O(1) in large forms.
+  void _touchDirty(String id) {
+    deepJsonEquals(_states[id]!.value.value, _cleanSnapshot[id])
+        ? _dirtyIds.remove(id)
+        : _dirtyIds.add(id);
+    dirty.value = _dirtyIds.isNotEmpty;
   }
 
   Iterable<FieldConfig> _flatten(List<FieldConfig> fields) sync* {
@@ -196,15 +277,45 @@ class DynamicFormController extends ChangeNotifier {
       if (f.type == FieldType.expansion || f.type == FieldType.group) {
         // Children of groups keep their own ids in the flat state map so the
         // whole controller API works on nested fields too.
-        yield* _flatten(f.fields);
+        for (final child in _flatten(f.fields)) {
+          if (f.isNested) _parents.putIfAbsent(child.id, () => f.id);
+          if (f.id.isNotEmpty) _holders.putIfAbsent(child.id, () => f.id);
+          yield child;
+        }
       }
     }
   }
 
   void _register(FieldConfig field) {
     if (field.id.isEmpty) return;
-    _states[field.id] = FieldRuntimeState(field);
+    if (_states.containsKey(field.id)) {
+      assert(() {
+        debugPrint(
+          'json_form_engine: duplicate field id "${field.id}" '
+          'was ignored.',
+        );
+        return true;
+      }());
+      return;
+    }
+    _states[field.id] = _createState(field);
     _order.add(field.id);
+  }
+
+  FieldRuntimeState _createState(FieldConfig field) {
+    final s = FieldRuntimeState(field);
+    if (field.type == FieldType.repeater) {
+      final repeater = s.repeater = RepeaterController(this, field);
+      s.value.addListener(() {
+        final normalized = repeater.sync(s.value.value);
+        if (normalized != null && !deepJsonEquals(normalized, s.value.value)) {
+          s.value.value = normalized;
+        }
+      });
+      final initial = repeater.sync(s.value.value);
+      if (initial != null) s.value.value = initial;
+    }
+    return s;
   }
 
   // ---------------------------------------------------------------- values
@@ -216,7 +327,7 @@ class DynamicFormController extends ChangeNotifier {
   /// [onChanged]. Set [validate] to true to validate the field immediately.
   void setValue(String id, Object? value, {bool validate = false}) {
     final s = state(id);
-    if (s.value.value == value) return;
+    if (deepJsonEquals(s.value.value, value)) return;
     s.value.value = value;
     if (validate) {
       validateField(id);
@@ -224,20 +335,17 @@ class DynamicFormController extends ChangeNotifier {
       // Live re-validation once a field has shown an error.
       validateField(id);
     }
-    _reevaluateConditions();
-    _reloadDependentOptions(id);
-    _updateDirty();
-    onChanged?.call(id, value, getFormData());
+    _reloadDependentOptions({id});
+    _reevaluate();
+    _touchDirty(id);
+    if (onChanged != null) onChanged!(id, value, getFormData());
     notifyListeners();
   }
 
   /// Clears the value and error of [id].
   void clearField(String id) {
-    final s = state(id);
-    s.value.value = null;
-    s.error.value = null;
-    _reevaluateConditions();
-    _updateDirty();
+    setValue(id, null);
+    state(id).error.value = null;
     notifyListeners();
   }
 
@@ -249,8 +357,9 @@ class DynamicFormController extends ChangeNotifier {
       s.value.value = _initialFor(s.config);
       s.error.value = null;
     }
-    _reevaluateConditions();
+    _reevaluate();
     markClean();
+    _loadAsyncOptions(dependentOnly: true);
     notifyListeners();
   }
 
@@ -258,29 +367,60 @@ class DynamicFormController extends ChangeNotifier {
   /// conditionally hidden fields excluded). Pass [includeHidden] for all.
   Map<String, dynamic> getFormData({bool includeHidden = false}) {
     final data = <String, dynamic>{};
+    final boxes = <String, Map<String, dynamic>>{};
     for (final id in _order) {
       final s = _states[id]!;
-      if (!_isDataField(s.config.type)) continue;
-      if (includeHidden ||
-          s.visible.value ||
-          s.config.type == FieldType.hidden) {
-        data[s.config.name ?? id] = s.value.value;
+      final type = s.config.type;
+      if (!_isDataField(type)) continue;
+      final shown = type == FieldType.hidden
+          ? _isHolderShown(id)
+          : _isShown(id);
+      if (!includeHidden && !shown) continue;
+      final target = boxes[_parents[id]] ?? data;
+      final key = s.config.name ?? id;
+      if (s.config.isNested) {
+        target[key] = boxes[id] = <String, dynamic>{};
+      } else if (!_isContainer(type) || s.value.value != null) {
+        target[key] = s.value.value;
       }
     }
     return data;
   }
 
-  /// Bulk-sets values from a map (keys are field ids).
+  // A field inside a hidden group is hidden too.
+  bool _isShown(String id) => _states[id]!.visible.value && _isHolderShown(id);
+
+  bool _isHolderShown(String id) {
+    final holder = _holders[id];
+    return holder == null || !_states.containsKey(holder) || _isShown(holder);
+  }
+
+  // Values under both field ids and submission names, for logic lookups.
+  Map<String, dynamic> _logicData() => {
+    ...getFormData(includeHidden: true),
+    for (final id in _order)
+      if (!_isContainer(_states[id]!.config.type)) id: _states[id]!.value.value,
+  };
+
+  /// Bulk-sets values from a map. Keys are field ids or submission names, so
+  /// the output of [getFormData] can be loaded back.
   ///
   /// Pass `asInitial: true` when loading an existing record for editing:
   /// the data becomes the pristine baseline — the form stays clean (no
   /// discard dialog until the user actually edits) and [reset] restores it.
   void setFormData(Map<String, dynamic> data, {bool asInitial = false}) {
-    data.forEach((id, value) {
-      if (_states.containsKey(id)) _states[id]!.value.value = value;
-    });
+    final changed = <String>{};
+    for (final id in _order) {
+      final s = _states[id]!;
+      if (_isContainer(s.config.type)) continue;
+      final found = _find(data, s.config);
+      if (found == null || deepJsonEquals(found.value, s.value.value)) continue;
+      s.value.value = found.value;
+      changed.add(id);
+    }
     if (asInitial) _initialData = {..._initialData, ...data};
-    _reevaluateConditions();
+    _reloadDependentOptions(changed, keepValues: true);
+    _reevaluate();
     if (asInitial) {
       markClean();
     } else {
@@ -289,24 +429,30 @@ class DynamicFormController extends ChangeNotifier {
     notifyListeners();
   }
 
+  static bool _isContainer(FieldType t) =>
+      t == FieldType.group || t == FieldType.expansion;
+
   static bool _isDataField(FieldType t) => !const {
-        FieldType.label,
-        FieldType.divider,
-        FieldType.spacer,
-        FieldType.sectionHeader,
-      }.contains(t);
+    FieldType.label,
+    FieldType.divider,
+    FieldType.spacer,
+    FieldType.sectionHeader,
+  }.contains(t);
 
   // ------------------------------------------------------------ validation
 
   List<FieldValidator> _validatorsFor(FieldRuntimeState s) {
     final list = <FieldValidator>[];
     if (s.required.value) {
-      list.add(RequiredValidator(
+      list.add(
+        RequiredValidator(
           s.config.validators.where((v) => v.type == 'required').firstOrNull ??
-              const ValidatorConfig(type: 'required')));
+              const ValidatorConfig(type: 'required'),
+        ),
+      );
     }
     for (final cfg in s.config.validators) {
-      if (cfg.type == 'required') continue;
+      if (cfg.type == 'required' || cfg.type == 'async') continue;
       if (cfg.type == 'custom') {
         final fn = _customValidators[cfg.params['name'] ?? cfg.value];
         if (fn != null) list.add(CustomValidator(cfg, fn));
@@ -331,17 +477,24 @@ class DynamicFormController extends ChangeNotifier {
       ValidatorConfig(type: type, value: value);
 
   /// Validates one field; returns its error (null = valid).
-  String? validateField(String id) {
+  String? validateField(String id) => _validate(id, null);
+
+  // [data] is shared by a whole validate() pass instead of rebuilt per field.
+  String? _validate(String id, Map<String, dynamic>? shared) {
     final s = state(id);
-    if (!s.visible.value || !s.enabled.value) {
+    if (!_isShown(id) || !s.enabled.value) {
       s.error.value = null;
       return null;
     }
-    final data = getFormData(includeHidden: true);
+    final data = shared ?? _logicData();
     String? error;
     for (final v in _validatorsFor(s)) {
       error = v.validate(s.value.value, data, l10n);
       if (error != null) break;
+    }
+    final repeater = s.repeater;
+    if (repeater != null && !repeater.validate()) {
+      error ??= l10n.message('invalidItems');
     }
     s.error.value = error;
     return error;
@@ -350,23 +503,132 @@ class DynamicFormController extends ChangeNotifier {
   /// Validates all fields; returns true when the form is valid.
   bool validate() {
     var valid = true;
+    final data = _logicData();
     for (final id in _order) {
-      if (validateField(id) != null) valid = false;
+      if (_validate(id, data) != null) valid = false;
     }
     onValidation?.call(getErrors());
     return valid;
   }
 
+  /// Whether any field has a registered `{"type": "async"}` validator.
+  bool get hasAsyncValidators =>
+      _states.values.any(_hasAsync) ||
+      _states.values.any(
+        (s) =>
+            s.repeater?.rows.any((r) => r.controller.hasAsyncValidators) ??
+            false,
+      );
+
+  bool _hasAsync(FieldRuntimeState s) => _asyncRules(s).isNotEmpty;
+
+  Iterable<(ValidatorConfig, AsyncValidatorFn)> _asyncRules(
+    FieldRuntimeState s,
+  ) sync* {
+    for (final cfg in s.config.validators) {
+      if (cfg.type != 'async') continue;
+      final fn = _asyncValidators[cfg.params['name'] ?? cfg.value];
+      assert(
+        fn != null,
+        'Async validator of "${s.config.id}" is not registered.',
+      );
+      if (fn != null) yield (cfg, fn);
+    }
+  }
+
+  /// Runs the normal validators, then the async ones of every field that
+  /// passed. Returns true when the whole form is valid.
+  Future<bool> validateAsync() async {
+    while (!_disposed) {
+      if (!validate()) return false;
+      final before = _valuesSnapshot();
+      final results = await Future.wait([
+        for (final id in [..._order]) _validateFieldAsync(_states[id]!, id),
+      ]);
+      if (_disposed) return false;
+      // Edited while waiting: the results are stale, so check again.
+      if (!deepJsonEquals(before, _valuesSnapshot())) continue;
+      if (!results.contains(false)) return true;
+      onValidation?.call(getErrors());
+      return false;
+    }
+    return false;
+  }
+
+  Future<bool> _validateFieldAsync(FieldRuntimeState s, String id) async {
+    bool alive() => !_disposed && identical(_states[id], s);
+    var valid = true;
+    final repeater = s.repeater;
+    if (repeater != null) {
+      if (!_isShown(id) || !s.enabled.value) return true;
+      for (final row in repeater.rows) {
+        if (!await row.controller.validateAsync()) valid = false;
+      }
+      if (!valid && alive()) s.error.value = l10n.message('invalidItems');
+      return valid;
+    }
+    final rules = _asyncRules(s).toList();
+    if (rules.isEmpty ||
+        !_states.containsKey(id) ||
+        !_isShown(id) ||
+        !s.enabled.value ||
+        FieldValidator.isEmpty(s.value.value)) {
+      return true;
+    }
+    s.validating.value = true;
+    final value = s.value.value;
+    try {
+      for (final (cfg, fn) in rules) {
+        String? error;
+        try {
+          error = await fn(value, _logicData());
+          if (error != null) error = cfg.message ?? error;
+        } catch (_) {
+          // Fail closed: an unreachable check must not count as a pass.
+          error = l10n.message('asyncFailed');
+        }
+        if (!alive()) return false;
+        if (error != null) {
+          if (deepJsonEquals(value, s.value.value)) s.error.value = error;
+          return false;
+        }
+      }
+      return true;
+    } finally {
+      if (alive()) s.validating.value = false;
+    }
+  }
+
+  /// Like [submit], but also waits for async validators. Calls made while
+  /// one is running return null.
+  Future<Map<String, dynamic>?> submitAsync() async {
+    if (submitting.value) return null;
+    submitting.value = true;
+    try {
+      final valid = await validateAsync();
+      if (_disposed) return null;
+      return valid ? _accept() : _reject();
+    } finally {
+      if (!_disposed) submitting.value = false;
+    }
+  }
+
   /// Validates, then either fires [onSubmit] with the data (returning it)
   /// or fires [onError] and returns null.
   Map<String, dynamic>? submit() {
-    if (!validate()) {
-      onError?.call(getErrors());
-      final firstError =
-          _order.where((id) => _states[id]!.error.value != null).firstOrNull;
-      if (firstError != null) focusField(firstError);
-      return null;
-    }
+    return validate() ? _accept() : _reject();
+  }
+
+  Map<String, dynamic>? _reject() {
+    onError?.call(getErrors());
+    final firstError = _order
+        .where((id) => _states[id]!.error.value != null)
+        .firstOrNull;
+    if (firstError != null) focusField(firstError);
+    return null;
+  }
+
+  Map<String, dynamic> _accept() {
     final data = getFormData();
     markClean();
     onSubmit?.call(data);
@@ -375,9 +637,9 @@ class DynamicFormController extends ChangeNotifier {
 
   /// Current error map (field id → message).
   Map<String, String> getErrors() => {
-        for (final id in _order)
-          if (_states[id]!.error.value != null) id: _states[id]!.error.value!,
-      };
+    for (final id in _order)
+      if (_states[id]!.error.value != null) id: _states[id]!.error.value!,
+  };
 
   /// Clears all validation errors.
   void clearErrors() {
@@ -390,14 +652,27 @@ class DynamicFormController extends ChangeNotifier {
 
   /// Adds a field at runtime (optionally at [index] in render order).
   void addField(FieldConfig field, {int? index}) {
-    if (_states.containsKey(field.id)) {
-      removeField(field.id);
+    // Replaced fields go first, so their old group links are gone too.
+    for (final f in _flatten([field]).toList()) {
+      removeField(f.id);
     }
-    _states[field.id] = FieldRuntimeState(field);
-    _order.insert(index?.clamp(0, _order.length) ?? _order.length, field.id);
-    _cleanSnapshot[field.id] = _states[field.id]!.value.value;
-    _reevaluateConditions();
-    _loadOptionsFor(field.id);
+    final added = <String>[];
+    var at = index?.clamp(0, _order.length) ?? _order.length;
+    for (final f in _flatten([field]).toList()) {
+      if (f.id.isEmpty || _states.containsKey(f.id)) continue;
+      final s = _states[f.id] = _createState(f);
+      final record = _isContainer(f.type) ? null : _find(_initialData, f);
+      if (record != null) s.value.value = record.value;
+      _order.insert(at++, f.id);
+      added.add(f.id);
+    }
+    _indexDerived();
+    _reevaluate();
+    for (final id in added) {
+      _cleanSnapshot[id] = _states[id]!.value.value;
+      _loadOptionsFor(id);
+    }
+    _updateDirty();
     structureRevision.value++;
     onFieldAdded?.call(field);
     notifyListeners();
@@ -405,15 +680,28 @@ class DynamicFormController extends ChangeNotifier {
 
   /// Removes a field at runtime.
   void removeField(String id) {
-    final s = _states.remove(id);
-    if (s == null) return;
-    _order.remove(id);
-    _cleanSnapshot.remove(id);
-    s.dispose();
+    final removed = _states[id];
+    if (removed == null) return;
+    // Children of a removed group go with it.
+    final states = [
+      for (final f in _flatten([removed.config]))
+        if (_states.remove(f.id) case final FieldRuntimeState s) s,
+    ];
+    for (final s in states) {
+      _order.remove(s.config.id);
+      _cleanSnapshot.remove(s.config.id);
+      _parents.remove(s.config.id);
+      _holders.remove(s.config.id);
+    }
+    _indexDerived();
+    _reevaluate();
     _updateDirty();
     structureRevision.value++;
     onFieldRemoved?.call(id);
     notifyListeners();
+    for (final s in states) {
+      s.dispose();
+    }
   }
 
   /// Hides [id] (dynamic visibility, wins until conditions re-evaluate it).
@@ -460,9 +748,41 @@ class DynamicFormController extends ChangeNotifier {
 
   // ----------------------------------------------------------- conditions
 
-  void _reevaluateConditions() {
-    final data = getFormData(includeHidden: true);
-    for (final s in _states.values) {
+  void _indexDerived() {
+    _conditional = [
+      for (final s in _states.values)
+        if (s.config.visibleWhen != null ||
+            s.config.enabledWhen != null ||
+            s.config.requiredWhen != null)
+          s,
+    ];
+    _computed = [
+      for (final s in _states.values)
+        if (s.config.compute != null) s,
+    ];
+  }
+
+  /// Updates computed values, then visibility / enabled / required rules.
+  void _reevaluate() {
+    if (_conditional.isEmpty && _computed.isEmpty) return;
+    var data = _logicData();
+    // One pass per computed field settles any chain (subtotal -> tax ->
+    // total) and also ends if two fields depend on each other.
+    for (var pass = 0; pass < _computed.length; pass++) {
+      var changed = false;
+      for (final s in _computed) {
+        final FormExpression compute = s.config.compute!;
+        final next = compute.evaluate(data);
+        if (deepJsonEquals(next, s.value.value)) continue;
+        s.value.value = next;
+        changed = true;
+        data = _logicData();
+        _touchDirty(s.config.id);
+        if (s.error.value != null) validateField(s.config.id);
+      }
+      if (!changed) break;
+    }
+    for (final s in _conditional) {
       final c = s.config;
       if (c.visibleWhen != null) {
         s.visible.value = ConditionEvaluator.evaluate(c.visibleWhen!, data);
@@ -478,53 +798,80 @@ class DynamicFormController extends ChangeNotifier {
 
   // -------------------------------------------------------- async options
 
-  void _loadAsyncOptions() {
+  void _loadAsyncOptions({bool dependentOnly = false}) {
     for (final id in _order) {
+      if (dependentOnly && _dependencies(_states[id]!).isEmpty) continue;
       _loadOptionsFor(id);
     }
   }
 
+  /// Loads the options of [id] again, for example after an error.
+  Future<void> reloadOptions(String id) => _loadOptionsFor(id);
+
   Future<void> _loadOptionsFor(String id) async {
     final s = _states[id];
-    if (s == null || optionsLoader == null) return;
-    final needsLoad = s.config.optionsUrl != null ||
+    final loader = optionsLoader;
+    if (s == null || loader == null) return;
+    final needsLoad =
+        s.config.optionsUrl != null ||
         (s.config.options.isEmpty && _isSelection(s.config.type));
     if (!needsLoad) return;
+    // Only the newest request may write: a slow old answer is dropped.
+    final request = _optionRequests[id] = (_optionRequests[id] ?? 0) + 1;
+    bool current() =>
+        !_disposed &&
+        identical(_states[id], s) &&
+        _optionRequests[id] == request;
     s.loadingOptions.value = true;
+    s.optionsError.value = null;
     try {
-      final options =
-          await optionsLoader!(id, getFormData(includeHidden: true));
-      if (!_disposed && _states.containsKey(id)) {
-        s.options.value = options;
+      final options = await loader(id, _logicData());
+      if (current()) s.options.value = options;
+    } catch (error) {
+      if (current()) {
+        s.optionsError.value = error;
+        onOptionsError?.call(id, error);
       }
     } finally {
-      if (!_disposed && _states.containsKey(id)) {
-        s.loadingOptions.value = false;
-      }
+      if (current()) s.loadingOptions.value = false;
     }
   }
 
-  void _reloadDependentOptions(String changedId) {
-    // Reload options of fields whose conditions reference the changed field
-    // (country → state → city chains).
-    for (final s in _states.values) {
-      final deps = s.config.ex<List<dynamic>>('dependsOn') ?? const <dynamic>[];
-      if (deps.contains(changedId)) {
-        s.value.value = null;
-        _loadOptionsFor(s.config.id);
+  static List<Object?> _dependencies(FieldRuntimeState s) =>
+      switch (s.config.extra['dependsOn']) {
+        final List<dynamic> list => list,
+        final String id => [id],
+        _ => const [],
+      };
+
+  // Reloads options along dependency chains (country -> state -> city).
+  void _reloadDependentOptions(Set<String> changed, {bool keepValues = false}) {
+    final pending = [...changed];
+    final seen = {...changed};
+    while (pending.isNotEmpty) {
+      final source = pending.removeLast();
+      for (final s in _states.values) {
+        final id = s.config.id;
+        if (!_dependencies(s).contains(source) || !seen.add(id)) continue;
+        if (!keepValues && s.value.value != null) {
+          s.value.value = null;
+          _touchDirty(id);
+        }
+        pending.add(id);
+        _loadOptionsFor(id);
       }
     }
   }
 
   static bool _isSelection(FieldType t) => const {
-        FieldType.dropdown,
-        FieldType.multiselect,
-        FieldType.country,
-        FieldType.state,
-        FieldType.city,
-        FieldType.autocomplete,
-        FieldType.typeahead,
-      }.contains(t);
+    FieldType.dropdown,
+    FieldType.multiselect,
+    FieldType.country,
+    FieldType.state,
+    FieldType.city,
+    FieldType.autocomplete,
+    FieldType.typeahead,
+  }.contains(t);
 
   @override
   void dispose() {
@@ -533,6 +880,8 @@ class DynamicFormController extends ChangeNotifier {
       s.dispose();
     }
     _states.clear();
+    localeRevision.dispose();
+    submitting.dispose();
     structureRevision.dispose();
     dirty.dispose();
     super.dispose();

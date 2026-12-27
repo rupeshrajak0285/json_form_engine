@@ -64,19 +64,29 @@ class FieldUtils {
     return f.type == FieldType.search ? TextInputAction.search : null;
   }
 
+  // Rejects an edit that would make the number malformed, like "1-2".
+  static TextInputFormatter _matching(RegExp pattern) =>
+      TextInputFormatter.withFunction(
+        (before, after) => pattern.hasMatch(after.text) ? after : before,
+      );
+
   /// Input formatters per field type.
   static List<TextInputFormatter> formatters(FieldConfig f) => [
-        if (f.type == FieldType.number)
-          FilteringTextInputFormatter.allow(RegExp(r'[\d-]')),
-        if (f.type == FieldType.decimal)
-          FilteringTextInputFormatter.allow(RegExp(r'[\d.\-]')),
-        if (f.type == FieldType.phone)
-          FilteringTextInputFormatter.allow(RegExp(r'[\d+\-\s()]')),
-        if (f.maxLength != null) LengthLimitingTextInputFormatter(f.maxLength),
-      ];
+    if (f.type == FieldType.number) _matching(RegExp(r'^-?\d*$')),
+    if (f.type == FieldType.decimal) _matching(RegExp(r'^-?\d*\.?\d*$')),
+    if (f.type == FieldType.otp || f.type == FieldType.pin)
+      FilteringTextInputFormatter.digitsOnly,
+    if (f.type == FieldType.phone)
+      FilteringTextInputFormatter.allow(RegExp(r'[\d+\-\s()]')),
+    if (f.maxLength != null) LengthLimitingTextInputFormatter(f.maxLength),
+  ];
 
-  /// Resolves a Material icon by common name (subset; apps can use custom
-  /// builders for anything else).
+  static final Map<String, IconData> _icons = {};
+
+  /// Makes [icon] available to JSON as `name`; overrides a built-in one.
+  static void registerIcon(String name, IconData icon) => _icons[name] = icon;
+
+  /// Resolves an icon by name. Add your own with [registerIcon].
   static IconData? icon(String? name) {
     if (name == null) return null;
     const icons = <String, IconData>{
@@ -104,6 +114,6 @@ class FieldUtils {
       'color': Icons.palette,
       'check': Icons.check,
     };
-    return icons[name];
+    return _icons[name] ?? icons[name];
   }
 }

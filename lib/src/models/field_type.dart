@@ -160,14 +160,18 @@ enum FieldType {
   /// Nested sub-form containing child fields, stored as a nested map.
   group,
 
+  /// Repeating list of sub-forms, stored as a list of maps.
+  repeater,
+
   /// Developer-registered custom widget.
   custom;
+
+  static final _separator = RegExp('[-_]([a-z])');
 
   /// Parses a JSON type string (snake_case, kebab-case or camelCase).
   static FieldType fromString(String raw) {
     final normalized = raw
-        .replaceAllMapped(
-            RegExp('[-_]([a-z])'), (m) => m.group(1)!.toUpperCase())
+        .replaceAllMapped(_separator, (m) => m.group(1)!.toUpperCase())
         .trim();
     const aliases = <String, FieldType>{
       'switch': FieldType.switchField,
@@ -176,6 +180,8 @@ enum FieldType {
       'range': FieldType.rangeSlider,
       'section': FieldType.sectionHeader,
       'html': FieldType.htmlEditor,
+      'array': FieldType.repeater,
+      'list': FieldType.repeater,
     };
     return aliases[normalized] ??
         FieldType.values.firstWhere(

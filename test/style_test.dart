@@ -32,7 +32,9 @@ void main() {
       expect(FieldStyleConfig.parseColor('#FF0000'), const Color(0xFFFF0000));
       expect(FieldStyleConfig.parseColor('#80FF0000'), const Color(0x80FF0000));
       expect(
-          FieldStyleConfig.parseColor('0xFF00FF00'), const Color(0xFF00FF00));
+        FieldStyleConfig.parseColor('0xFF00FF00'),
+        const Color(0xFF00FF00),
+      );
       expect(FieldStyleConfig.parseColor('junk'), isNull);
     });
   });
@@ -43,15 +45,20 @@ void main() {
     tearDown(() => controller.dispose());
 
     Widget app(Object json) => MaterialApp(
-        home: Scaffold(body: DynamicForm(controller: controller, json: json)));
+      home: Scaffold(
+        body: DynamicForm(controller: controller, json: json),
+      ),
+    );
 
     testWidgets('form-level filled variant applies to fields', (tester) async {
-      await tester.pumpWidget(app(const {
-        'style': {'variant': 'filled', 'fillColor': '#EEEEEE'},
-        'fields': [
-          {'type': 'text', 'id': 'a', 'label': 'A'},
-        ],
-      }));
+      await tester.pumpWidget(
+        app(const {
+          'style': {'variant': 'filled', 'fillColor': '#EEEEEE'},
+          'fields': [
+            {'type': 'text', 'id': 'a', 'label': 'A'},
+          ],
+        }),
+      );
       final tf = tester.widget<TextField>(find.byType(TextField));
       expect(tf.decoration!.filled, isTrue);
       expect(tf.decoration!.fillColor, const Color(0xFFEEEEEE));
@@ -60,20 +67,23 @@ void main() {
     });
 
     testWidgets('per-field style overrides form-level style', (tester) async {
-      await tester.pumpWidget(app(const {
-        'style': {'variant': 'underline'},
-        'fields': [
-          {'type': 'text', 'id': 'a', 'label': 'A'},
-          {
-            'type': 'text',
-            'id': 'b',
-            'label': 'B',
-            'style': {'variant': 'rounded', 'borderRadius': 30},
-          },
-        ],
-      }));
-      final fields =
-          tester.widgetList<TextField>(find.byType(TextField)).toList();
+      await tester.pumpWidget(
+        app(const {
+          'style': {'variant': 'underline'},
+          'fields': [
+            {'type': 'text', 'id': 'a', 'label': 'A'},
+            {
+              'type': 'text',
+              'id': 'b',
+              'label': 'B',
+              'style': {'variant': 'rounded', 'borderRadius': 30},
+            },
+          ],
+        }),
+      );
+      final fields = tester
+          .widgetList<TextField>(find.byType(TextField))
+          .toList();
       expect(fields[0].decoration!.enabledBorder, isA<UnderlineInputBorder>());
       final rounded =
           fields[1].decoration!.enabledBorder! as OutlineInputBorder;
@@ -81,17 +91,19 @@ void main() {
     });
 
     testWidgets('textStyle from JSON reaches the TextField', (tester) async {
-      await tester.pumpWidget(app(const {
-        'fields': [
-          {
-            'type': 'text',
-            'id': 'a',
-            'style': {
-              'textStyle': {'fontSize': 22, 'fontWeight': 'bold'},
+      await tester.pumpWidget(
+        app(const {
+          'fields': [
+            {
+              'type': 'text',
+              'id': 'a',
+              'style': {
+                'textStyle': {'fontSize': 22, 'fontWeight': 'bold'},
+              },
             },
-          },
-        ],
-      }));
+          ],
+        }),
+      );
       final tf = tester.widget<TextField>(find.byType(TextField));
       expect(tf.style!.fontSize, 22);
       expect(tf.style!.fontWeight, FontWeight.bold);

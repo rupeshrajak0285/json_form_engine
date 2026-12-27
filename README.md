@@ -1,6 +1,7 @@
 # json_form_engine
 
-JSON-driven dynamic form builder for Flutter. Generate complete, validated,
+JSON-driven dynamic form builder for Flutter, with light / dark theming,
+computed fields, repeating rows and responsive columns. Generate complete, validated,
 conditional, multi-step forms from JSON — with a powerful controller API,
 50+ field types, built-in image/camera/file pickers, theming, localization
 (en/hi/ar/es/fr/de + custom), and **no third-party dependencies** (only
@@ -8,6 +9,8 @@ Flutter's official `image_picker` / `file_selector` plugins).
 
 [![CI](https://github.com/rupeshrajak0285/json_form_engine/actions/workflows/ci.yml/badge.svg)](https://github.com/rupeshrajak0285/json_form_engine/actions)
 [![pub package](https://img.shields.io/pub/v/json_form_engine.svg)](https://pub.dev/packages/json_form_engine)
+
+Requires Flutter 3.35 or newer.
 
 ## Why
 
@@ -49,8 +52,9 @@ DynamicForm(
 )
 ```
 
-`json` accepts a JSON **string** or a decoded **map** — local asset, remote
-API response, or built at runtime. Passing a new value re-parses the form and
+`json` accepts a JSON **string**, a decoded **map**, a plain **list** of
+fields, a standard **JSON Schema** or a ready `FormConfig` (see
+[Not only form JSON](#not-only-form-json)). Passing a new value re-parses the form and
 preserves values of surviving field ids (runtime JSON changes).
 
 ## Field types
@@ -61,7 +65,7 @@ preserves values of surviving field ids (runtime JSON changes).
 | Date & time | `date`, `time`, `datetime` (stored as ISO-8601 strings) |
 | Selection | `dropdown`, `multiselect`, `checkbox`, `checkboxGroup`, `radio`, `radioGroup`, `switch`, `chips`, `toggleButtons`, `segmented`, `country`, `state`, `city`, `autocomplete`, `typeahead` |
 | Numeric | `slider`, `rangeSlider`, `rating`, `stepper` |
-| Misc | `colorPicker`, `hidden`, `label`, `divider`, `spacer`, `sectionHeader`, `expansion`, `group`, `custom` |
+| Misc | `colorPicker`, `hidden`, `label`, `divider`, `spacer`, `sectionHeader`, `expansion`, `group`, `repeater`, `custom` |
 | Media (built-in) | `image`, `camera`, `file` |
 | Pluggable | `signature`, `qrScanner`, `barcodeScanner`, `richText`, `markdown`, `htmlEditor` |
 
@@ -81,7 +85,7 @@ Custom JSON types work the same way:
 
 ```dart
 FieldFactory.registerCustom('map_picker', (context, field, controller) => ...);
-// JSON: {"type": "custom", "id": "loc", "customType": "map_picker"}
+// JSON: {"type": "map_picker", "id": "loc"}
 ```
 
 ## Media fields: image, camera & file (built-in)
@@ -136,6 +140,71 @@ MediaPickerAdapter.instance = MyCroppingPickerAdapter();
 ```
 
 …or replace the whole widget via `FieldFactory.register(FieldType.image, ...)`.
+
+## Not only form JSON
+
+```dart
+// Standard JSON Schema: nested objects, arrays, enums, limits, local $refs.
+// Form-only settings go in "x-ui".
+DynamicForm(controller: c, json: {
+  'type': 'object',
+  'required': ['name'],
+  'properties': {
+    'name': {'type': 'string', 'minLength': 2},
+    'age': {'type': 'integer', 'minimum': 18, 'x-ui': {'type': 'slider'}},
+  },
+});
+
+// Any plain record: field types are guessed from the values.
+DynamicForm(controller: c, json: FormParser.fromData(user.toJson()));
+```
+
+## Computed fields & expressions
+
+```json
+{"type": "decimal", "id": "total", "label": "Total",
+ "compute": "round(price * qty * (1 - discount / 100), 2)"}
+
+{"type": "text", "id": "license", "visibleWhen": "age >= 18 && country == 'IN'"}
+```
+
+`compute` keeps a read-only field up to date. `visibleWhen`, `enabledWhen` and
+`requiredWhen` accept the same expressions. Supported: `+ - * / %`,
+comparisons, `&& || !`, `a ? b : c`, nested paths (`address.city`) and `sum`,
+`min`, `max`, `avg`, `round`, `floor`, `ceil`, `abs`, `if`, `isEmpty`, `len`,
+`upper`, `lower`, `concat`, `contains`, `today`. Expressions only read form
+values; they never run code. Add your own function:
+
+```dart
+FormExpression.registerFunction('gst', (args) => (args.first as num) * 0.18);
+```
+
+## Repeating rows
+
+```json
+{"type": "repeater", "id": "items", "label": "Items",
+ "minItems": 1, "maxItems": 10, "itemLabel": "Item {index}",
+ "fields": [
+   {"type": "text", "id": "name", "label": "Name", "required": true},
+   {"type": "decimal", "id": "price", "label": "Price"}
+ ]}
+```
+
+The value is a list of maps, usable in expressions: `sum(items.price)`. With
+`"scalar": true` and one child field it is a plain list of values. Use
+`controller.repeater('items')` to add, remove, move or read rows from code.
+Rows keep only the keys of their fields, so add a `hidden` field to carry a
+record id.
+
+## Responsive columns
+
+```json
+{"columns": {"compact": 1, "medium": 2, "expanded": 3},
+ "fields": [{"type": "text", "id": "bio", "span": 2}]}
+```
+
+`columns` is a number or a map (breakpoints at 600 and 840 px of form width).
+It works on the form, on groups and on repeaters.
 
 ## Common field properties
 
@@ -197,6 +266,20 @@ ValidatorRegistry.register('gstin', (cfg) => CustomValidator(cfg,
     (value, formData) => isGstin('$value') ? null : 'Invalid GSTIN'));
 ```
 
+Server-side checks run on submit, after the normal rules pass:
+
+```dart
+DynamicFormController(asyncValidators: {
+  'usernameFree': (value, data) async =>
+      await api.isFree('$value') ? null : 'Already taken',
+});
+// JSON: "validators": [{"type": "async", "name": "usernameFree"}]
+```
+
+The built-in submit button waits for them. From code use
+`await controller.submitAsync()`; plain `submit()` skips async checks. A check
+that throws counts as failed.
+
 ## Conditional logic
 
 ```json
@@ -215,7 +298,9 @@ ValidatorRegistry.register('gstin', (cfg) => CustomValidator(cfg,
 
 Operators: `equals`, `notEquals`, `greaterThan`, `greaterThanOrEqual`,
 `lessThan`, `lessThanOrEqual`, `contains`, `startsWith`, `endsWith`,
-`isEmpty`, `isNotEmpty`, `in` — composable with `and`, `or`, `not`.
+`isEmpty`, `isNotEmpty`, `in`, `notIn`, `between`, `matches` (regex) —
+composable with `and`, `or`, `not`. Dates compare too. Add your own with
+`ConditionEvaluator.registerOperator`.
 
 ## Dynamic / async options
 
@@ -230,7 +315,9 @@ DynamicFormController(
 
 Fields opt in with `"optionsUrl": "..."` (or empty options on selection
 types). Add `"dependsOn": ["country"]` to clear + reload when a parent field
-changes — the classic country → state → city chain.
+changes — the classic country → state → city chain. Outdated answers are
+dropped, and a failed load shows a tap-to-retry message
+(`controller.onOptionsError`, `controller.reloadOptions(id)`).
 
 ## Multi-step / wizard forms
 
@@ -245,7 +332,8 @@ Use `steps` instead of `fields`; each step validates before advancing:
 
 Nested sections: `{"type": "expansion", "fields": [...]}` and
 `{"type": "group", "fields": [...]}` — children keep flat ids, so the whole
-controller API works on them.
+controller API works on them. Add `"nested": true` to a group to submit its
+children as a nested map under the group id.
 
 ## Field UI styles (JSON-driven)
 
@@ -269,7 +357,8 @@ Per-style knobs: `borderRadius`, `fillColor`, `borderColor`,
 `focusedBorderColor`, `borderWidth`, `dense`, `contentPadding`,
 `labelBehavior` (`auto`/`always`/`never`), `textStyle` / `labelStyle` /
 `hintStyle` (`fontSize`, `color`, `fontWeight`, `italic`, `letterSpacing`).
-Colors are `#RRGGBB` / `#AARRGGBB`. The field-level key can be `style` or
+Colors are `#RGB` / `#RRGGBB` / `#AARRGGBB`, a theme role (`"primary"`,
+`"surfaceContainer"`, …) or a `{"light": "#FFF", "dark": "#222"}` pair. The field-level key can be `style` or
 `decoration` — both are accepted. App-wide default:
 `DynamicFormThemeData(defaultFieldStyle: ...)`. Because style lives in the
 JSON, changing it at runtime restyles the form while preserving values.
@@ -298,7 +387,7 @@ Edit-mode semantics are handled correctly everywhere:
   (deep-compared baseline).
 - `controller.reset()` restores the **record**, not the field defaults.
 - Runtime JSON changes preserve both the values and the dirty baseline.
-- Passing a new `initialData` map instance re-prefills at runtime
+- Passing `initialData` with different content re-prefills at runtime
   (switching the edit target).
 
 ## Dirty tracking & discard guard
@@ -329,6 +418,30 @@ and navigates back, a confirmation dialog asks before discarding:
 
 ## Theming
 
+### Light & dark from JSON
+
+By default the form follows your app theme. A `theme` block customizes both
+modes; every key is optional:
+
+```json
+"theme": {
+  "mode": "system",
+  "seedColor": "#3F51B5",
+  "light": {"surface": "#FFFFFF"},
+  "dark": {"seedColor": "#9FA8DA", "style": {"variant": "filled"}},
+  "fontFamily": "Inter",
+  "fieldSpacing": 20
+}
+```
+
+`mode` is `light`, `dark` or `system`; leave it out to follow the app. Color
+roles: `primary`, `onPrimary`, `secondary`, `onSecondary`, `surface`,
+`onSurface`, `onSurfaceVariant`, `outline`, `error`, `onError`. From code:
+`DynamicForm(themeMode: ThemeMode.dark, theme: FormThemeConfig(...))`.
+Switching the theme keeps all entered values.
+
+### From Flutter
+
 ```dart
 DynamicFormTheme(
   data: DynamicFormThemeData(
@@ -352,8 +465,12 @@ Built-in message locales: `en`, `hi`, `ar` (RTL), `es`, `fr`, `de`.
 
 ```dart
 DynamicFormController(locale: 'ar');
+controller.setLocale('hi'); // switch at runtime, values are kept
 FormLocalizations.addTranslations('ta', {'required': 'இது தேவை'});
 ```
+
+Texts in the JSON can carry their own translations:
+`"label": {"en": "Name", "hi": "नाम"}`.
 
 ## State management
 
@@ -394,7 +511,8 @@ widgets, and high-contrast support via your app theme.
 See [`example/lib/main.dart`](example/lib/main.dart) for a complete
 registration demo: conditional state dropdown fed by a simulated API,
 age-gated license field, chips, sliders, rating, color picker, image /
-camera / file pickers and multi-rule validation.
+camera / file pickers and multi-rule validation, plus an order form with
+repeating rows, computed totals and a light / dark switch.
 
 ## License
 

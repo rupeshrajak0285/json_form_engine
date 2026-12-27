@@ -3,14 +3,19 @@ import 'package:flutter/material.dart';
 import '../builders/field_factory.dart';
 import '../controllers/dynamic_form_controller.dart';
 import '../models/field_config.dart';
+import '../models/field_style.dart';
+import '../models/field_type.dart';
 import '../theme/dynamic_form_theme.dart';
 import 'decoration_helper.dart';
 
 /// Renderer for the color picker field (preset palette dialog, no deps).
 class DynamicColorField extends StatelessWidget {
   /// Creates a color picker field.
-  const DynamicColorField(
-      {super.key, required this.field, required this.controller});
+  const DynamicColorField({
+    super.key,
+    required this.field,
+    required this.controller,
+  });
 
   /// Field configuration.
   final FieldConfig field;
@@ -44,18 +49,14 @@ class DynamicColorField extends StatelessWidget {
   List<Color> _colors() {
     final custom = field.ex<List<dynamic>>('colors');
     if (custom == null) return _palette;
-    return custom
-        .map((c) => Color(
-            int.parse(c.toString().replaceFirst('#', ''), radix: 16) |
-                0xFF000000))
-        .toList();
+    return custom.map(FieldStyleConfig.parseColor).nonNulls.toList();
   }
 
   Future<void> _pick(BuildContext context) async {
     final picked = await showDialog<Color>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(field.label ?? 'Color'),
+        title: Text(field.label ?? controller.l10n.message('select')),
         content: Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -67,9 +68,12 @@ class DynamicColorField extends StatelessWidget {
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                      color: c,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.black26)),
+                    color: c,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                    ),
+                  ),
                 ),
               ),
           ],
@@ -79,36 +83,45 @@ class DynamicColorField extends StatelessWidget {
     if (picked != null) {
       final argb = picked.toARGB32();
       controller.setValue(
-          field.id, '#${(argb & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}');
+        field.id,
+        '#${(argb & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}',
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final state = controller.state(field.id);
-    return ValueListenableBuilder<Object?>(
-      valueListenable: state.value,
-      builder: (context, value, _) {
-        final hex = value?.toString();
-        final color = hex == null
-            ? null
-            : Color(
-                int.parse(hex.replaceFirst('#', ''), radix: 16) | 0xFF000000);
+    return ListenableBuilder(
+      listenable: Listenable.merge([state.value, state.error, state.enabled]),
+      builder: (context, _) {
+        final hex = state.value.value?.toString();
+        final color = FieldStyleConfig.parseColor(hex);
+        final enabled = state.enabled.value;
         return InkWell(
-          onTap: () => _pick(context),
+          focusNode: state.focusNode,
+          onTap: enabled && !field.readOnly ? () => _pick(context) : null,
           child: InputDecorator(
-            decoration: buildFieldDecoration(context, field, controller,
-                suffix: const Icon(Icons.palette)),
+            decoration: buildFieldDecoration(
+              context,
+              field,
+              controller,
+              errorText: state.error.value,
+              suffix: const Icon(Icons.palette),
+            ).copyWith(enabled: enabled),
             isEmpty: hex == null,
             child: Row(
               children: [
                 if (color != null)
                   Container(
-                      width: 20,
-                      height: 20,
-                      margin: const EdgeInsets.only(right: 8),
-                      decoration:
-                          BoxDecoration(color: color, shape: BoxShape.circle)),
+                    width: 20,
+                    height: 20,
+                    margin: const EdgeInsetsDirectional.only(end: 8),
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
                 Text(hex ?? ''),
               ],
             ),
@@ -122,8 +135,11 @@ class DynamicColorField extends StatelessWidget {
 /// Renderer for display-only fields: label, divider, spacer, sectionHeader.
 class DynamicDisplayField extends StatelessWidget {
   /// Creates a display field.
-  const DynamicDisplayField(
-      {super.key, required this.field, required this.kind});
+  const DynamicDisplayField({
+    super.key,
+    required this.field,
+    required this.kind,
+  });
 
   /// Field configuration.
   final FieldConfig field;
@@ -144,15 +160,19 @@ class DynamicDisplayField extends StatelessWidget {
           padding: const EdgeInsets.only(top: 8, bottom: 4),
           child: Text(
             field.label ?? '',
-            style: theme.sectionHeaderStyle ??
+            style:
+                theme.sectionHeaderStyle ??
                 Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.primary,
-                    fontWeight: FontWeight.w600),
+                  color: Theme.of(context).colorScheme.primary,
+                  fontWeight: FontWeight.w600,
+                ),
           ),
         );
       default:
-        return Text(field.label ?? '',
-            style: theme.labelStyle ?? Theme.of(context).textTheme.bodyMedium);
+        return Text(
+          field.label ?? '',
+          style: theme.labelStyle ?? Theme.of(context).textTheme.bodyMedium,
+        );
     }
   }
 }
@@ -168,6 +188,9 @@ class MissingAdapterField extends StatelessWidget {
   /// Field configuration.
   final FieldConfig field;
 
+  String get _customName =>
+      field.ex<String>('customType') ?? field.ex<String>('widget') ?? 'custom';
+
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -182,9 +205,13 @@ class MissingAdapterField extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              '${field.label ?? field.id}: no adapter registered for '
-              '"${field.type.name}". Call FieldFactory.register('
-              'FieldType.${field.type.name}, builder) at app startup.',
+              field.type == FieldType.custom
+                  ? '${field.label ?? field.id}: no widget registered for '
+                        '"$_customName". Call FieldFactory.registerCustom('
+                        "'$_customName', builder) at app startup."
+                  : '${field.label ?? field.id}: no adapter registered for '
+                        '"${field.type.name}". Call FieldFactory.register('
+                        'FieldType.${field.type.name}, builder) at app startup.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),

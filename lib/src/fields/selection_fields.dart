@@ -1,49 +1,63 @@
 import 'package:flutter/material.dart';
 
 import '../controllers/dynamic_form_controller.dart';
+import '../controllers/field_state.dart';
 import '../models/field_config.dart';
 import '../models/field_type.dart';
 import '../models/option_item.dart';
 import '../theme/dynamic_form_theme.dart';
 import 'decoration_helper.dart';
+import 'field_label.dart';
 
-/// Rebuild-scoped helper: listens to value+error+enabled+options of a field.
+/// Rebuild-scoped helper: rebuilds only when this field's state changes.
 class _FieldScope extends StatelessWidget {
-  const _FieldScope({required this.state, required this.builder});
+  const _FieldScope({
+    required this.field,
+    required this.state,
+    required this.builder,
+  });
 
-  final dynamic state; // FieldRuntimeState
+  final FieldConfig field;
+  final FieldRuntimeState state;
   final Widget Function(
-          BuildContext, Object?, String?, bool, List<OptionItem>, bool loading)
-      builder;
+    BuildContext,
+    Object? value,
+    String? error,
+    bool enabled,
+    List<OptionItem> options,
+    bool loading,
+  )
+  builder;
 
   @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder<Object?>(
-      valueListenable: state.value as ValueNotifier<Object?>,
-      builder: (context, value, _) => ValueListenableBuilder<String?>(
-        valueListenable: state.error as ValueNotifier<String?>,
-        builder: (context, error, _) => ValueListenableBuilder<bool>(
-          valueListenable: state.enabled as ValueNotifier<bool>,
-          builder: (context, enabled, _) =>
-              ValueListenableBuilder<List<OptionItem>>(
-            valueListenable: state.options as ValueNotifier<List<OptionItem>>,
-            builder: (context, options, _) => ValueListenableBuilder<bool>(
-              valueListenable: state.loadingOptions as ValueNotifier<bool>,
-              builder: (context, loading, _) =>
-                  builder(context, value, error, enabled, options, loading),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([
+      state.value,
+      state.error,
+      state.enabled,
+      state.options,
+      state.loadingOptions,
+      state.optionsError,
+    ]),
+    builder: (context, _) => builder(
+      context,
+      state.value.value,
+      state.error.value,
+      state.enabled.value && !field.readOnly,
+      state.options.value,
+      state.loadingOptions.value,
+    ),
+  );
 }
 
 /// Renderer for dropdown / multiselect / country / state / city fields.
 class DynamicDropdownField extends StatelessWidget {
   /// Creates a dropdown field.
-  const DynamicDropdownField(
-      {super.key, required this.field, required this.controller});
+  const DynamicDropdownField({
+    super.key,
+    required this.field,
+    required this.controller,
+  });
 
   /// Field configuration.
   final FieldConfig field;
@@ -53,8 +67,11 @@ class DynamicDropdownField extends StatelessWidget {
 
   bool get _multi => field.type == FieldType.multiselect;
 
-  Future<void> _pickMulti(BuildContext context, List<OptionItem> options,
-      List<Object?> selected) async {
+  Future<void> _pickMulti(
+    BuildContext context,
+    List<OptionItem> options,
+    List<Object?> selected,
+  ) async {
     final result = await showDialog<List<Object?>>(
       context: context,
       builder: (context) {
@@ -84,11 +101,11 @@ class DynamicDropdownField extends StatelessWidget {
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel'),
+                child: Text(controller.l10n.message('cancel')),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(context, current),
-                child: const Text('OK'),
+                child: Text(controller.l10n.message('ok')),
               ),
             ],
           ),
@@ -102,6 +119,7 @@ class DynamicDropdownField extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = DynamicFormTheme.of(context);
     return _FieldScope(
+      field: field,
       state: controller.state(field.id),
       builder: (context, value, error, enabled, options, loading) {
         if (loading) {
@@ -109,40 +127,76 @@ class DynamicDropdownField extends StatelessWidget {
               const Padding(
                 padding: EdgeInsets.all(12),
                 child: Center(
-                    child: SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: CircularProgressIndicator(strokeWidth: 2))),
+                  child: SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
               );
         }
+        if (controller.state(field.id).optionsError.value != null) {
+          return InkWell(
+            onTap: () => controller.reloadOptions(field.id),
+            child: InputDecorator(
+              decoration: buildFieldDecoration(
+                context,
+                field,
+                controller,
+                errorText: controller.l10n.message('optionsFailed'),
+                suffix: const Icon(Icons.refresh),
+              ),
+              isEmpty: true,
+            ),
+          );
+        }
         if (_multi) {
-          final selected = List<Object?>.from(value as List? ?? const []);
+          final selected = [...value is List ? value : const <Object?>[]];
           final labels = options
               .where((o) => selected.contains(o.value))
               .map((o) => o.label)
               .join(', ');
           return InkWell(
-            onTap:
-                enabled ? () => _pickMulti(context, options, selected) : null,
+            onTap: enabled
+                ? () => _pickMulti(context, options, selected)
+                : null,
             child: InputDecorator(
-              decoration: buildFieldDecoration(context, field, controller,
-                  errorText: error, suffix: const Icon(Icons.arrow_drop_down)),
+              decoration: buildFieldDecoration(
+                context,
+                field,
+                controller,
+                errorText: error,
+                suffix: const Icon(Icons.arrow_drop_down),
+              ).copyWith(enabled: enabled),
               isEmpty: selected.isEmpty,
               child: Text(labels),
             ),
           );
         }
-        final validValue = options.any((o) => o.value == value) ? value : null;
+        // Repeated values would trip an assertion in the dropdown.
+        final seen = <Object?>{};
+        final unique = [
+          for (final o in options)
+            if (seen.add(o.value)) o,
+        ];
         return DropdownButtonFormField<Object?>(
-          key: ValueKey(options.length),
-          initialValue: validValue,
+          key: ObjectKey(options),
+          isExpanded: true,
+          initialValue: seen.contains(value) ? value : null,
           focusNode: controller.state(field.id).focusNode,
-          decoration: buildFieldDecoration(context, field, controller,
-              errorText: error),
+          decoration: buildFieldDecoration(
+            context,
+            field,
+            controller,
+            errorText: error,
+          ),
           items: [
-            for (final o in options)
+            for (final o in unique)
               DropdownMenuItem(
-                  value: o.value, enabled: o.enabled, child: Text(o.label)),
+                value: o.value,
+                enabled: o.enabled,
+                child: Text(o.label, overflow: TextOverflow.ellipsis),
+              ),
           ],
           onChanged: enabled ? (v) => controller.setValue(field.id, v) : null,
         );
@@ -154,8 +208,11 @@ class DynamicDropdownField extends StatelessWidget {
 /// Renderer for checkbox, switch and single radio fields (bool-valued).
 class DynamicBoolField extends StatelessWidget {
   /// Creates a boolean field.
-  const DynamicBoolField(
-      {super.key, required this.field, required this.controller});
+  const DynamicBoolField({
+    super.key,
+    required this.field,
+    required this.controller,
+  });
 
   /// Field configuration.
   final FieldConfig field;
@@ -165,9 +222,9 @@ class DynamicBoolField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = DynamicFormTheme.of(context);
     final state = controller.state(field.id);
     return _FieldScope(
+      field: field,
       state: state,
       builder: (context, value, error, enabled, options, loading) {
         final checked = value == true;
@@ -178,28 +235,32 @@ class DynamicBoolField extends StatelessWidget {
             tile = SwitchListTile(
               value: checked,
               title: Text(field.label ?? ''),
-              subtitle:
-                  field.helperText != null ? Text(field.helperText!) : null,
+              subtitle: field.helperText != null
+                  ? Text(field.helperText!)
+                  : null,
               onChanged: enabled ? toggle : null,
               focusNode: state.focusNode,
               contentPadding: EdgeInsets.zero,
             );
           case FieldType.radio:
-            tile = RadioListTile<bool>(
-              value: true,
-              // ignore: deprecated_member_use
+            tile = RadioGroup<bool>(
               groupValue: checked ? true : null,
-              title: Text(field.label ?? ''),
-              // ignore: deprecated_member_use
-              onChanged: enabled ? (_) => toggle(!checked) : null,
-              contentPadding: EdgeInsets.zero,
+              onChanged: (v) => toggle(v ?? false),
+              child: RadioListTile<bool>(
+                value: true,
+                toggleable: true,
+                enabled: enabled,
+                title: Text(field.label ?? ''),
+                contentPadding: EdgeInsets.zero,
+              ),
             );
           default:
             tile = CheckboxListTile(
               value: checked,
               title: Text(field.label ?? ''),
-              subtitle:
-                  field.helperText != null ? Text(field.helperText!) : null,
+              subtitle: field.helperText != null
+                  ? Text(field.helperText!)
+                  : null,
               onChanged: enabled ? toggle : null,
               focusNode: state.focusNode,
               controlAffinity: ListTileControlAffinity.leading,
@@ -208,18 +269,7 @@ class DynamicBoolField extends StatelessWidget {
         }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            tile,
-            if (error != null)
-              theme.errorBuilder?.call(context, error) ??
-                  Padding(
-                    padding: const EdgeInsets.only(left: 12, top: 4),
-                    child: Text(error,
-                        style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                            fontSize: 12)),
-                  ),
-          ],
+          children: [tile, FieldErrorText(error)],
         );
       },
     );
@@ -229,8 +279,11 @@ class DynamicBoolField extends StatelessWidget {
 /// Renderer for checkboxGroup, radioGroup, chips, toggleButtons, segmented.
 class DynamicGroupField extends StatelessWidget {
   /// Creates a group selection field.
-  const DynamicGroupField(
-      {super.key, required this.field, required this.controller});
+  const DynamicGroupField({
+    super.key,
+    required this.field,
+    required this.controller,
+  });
 
   /// Field configuration.
   final FieldConfig field;
@@ -244,12 +297,12 @@ class DynamicGroupField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = DynamicFormTheme.of(context);
     return _FieldScope(
+      field: field,
       state: controller.state(field.id),
       builder: (context, value, error, enabled, options, loading) {
         final selected = _multi
-            ? List<Object?>.from(value as List? ?? const [])
+            ? [...value is List ? value : const <Object?>[]]
             : <Object?>[if (value != null) value];
 
         void select(Object? v, bool nowSelected) {
@@ -281,50 +334,62 @@ class DynamicGroupField extends StatelessWidget {
               ],
             );
           case FieldType.radioGroup:
-            body = Column(
-              children: [
-                for (final o in options)
-                  RadioListTile<Object?>(
-                    value: o.value,
-                    // ignore: deprecated_member_use
-                    groupValue: value,
-                    title: Text(o.label),
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    // ignore: deprecated_member_use
-                    onChanged: enabled && o.enabled
-                        ? (v) => controller.setValue(field.id, v)
-                        : null,
-                  ),
-              ],
+            body = RadioGroup<Object?>(
+              groupValue: value,
+              onChanged: (v) => controller.setValue(field.id, v),
+              child: Column(
+                children: [
+                  for (final o in options)
+                    RadioListTile<Object?>(
+                      value: o.value,
+                      enabled: enabled && o.enabled,
+                      title: Text(o.label),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                ],
+              ),
             );
           case FieldType.toggleButtons:
-            body = ToggleButtons(
-              isSelected: [for (final o in options) selected.contains(o.value)],
-              onPressed: enabled
-                  ? (i) => select(
-                      options[i].value, !selected.contains(options[i].value))
-                  : null,
-              children: [
-                for (final o in options)
-                  Padding(
+            body = SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: ToggleButtons(
+                isSelected: [
+                  for (final o in options) selected.contains(o.value),
+                ],
+                onPressed: enabled
+                    ? (i) => select(
+                        options[i].value,
+                        !selected.contains(options[i].value),
+                      )
+                    : null,
+                children: [
+                  for (final o in options)
+                    Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Text(o.label)),
-              ],
+                      child: Text(o.label),
+                    ),
+                ],
+              ),
             );
           case FieldType.segmented:
             body = SegmentedButton<Object?>(
               segments: [
                 for (final o in options)
                   ButtonSegment(
-                      value: o.value, label: Text(o.label), enabled: o.enabled),
+                    value: o.value,
+                    label: Text(o.label),
+                    enabled: o.enabled,
+                  ),
               ],
               selected: selected.toSet(),
               multiSelectionEnabled: _multi,
               emptySelectionAllowed: true,
               onSelectionChanged: enabled
                   ? (set) => controller.setValue(
-                      field.id, _multi ? set.toList() : set.firstOrNull)
+                      field.id,
+                      _multi ? set.toList() : set.firstOrNull,
+                    )
                   : null,
             );
           default: // chips
@@ -336,8 +401,9 @@ class DynamicGroupField extends StatelessWidget {
                   FilterChip(
                     label: Text(o.label),
                     selected: selected.contains(o.value),
-                    onSelected:
-                        enabled && o.enabled ? (v) => select(o.value, v) : null,
+                    onSelected: enabled && o.enabled
+                        ? (v) => select(o.value, v)
+                        : null,
                   ),
               ],
             );
@@ -346,23 +412,9 @@ class DynamicGroupField extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (field.label != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(field.label!,
-                    style: theme.labelStyle ??
-                        Theme.of(context).textTheme.titleSmall),
-              ),
+            FieldLabel(field: field),
             body,
-            if (error != null)
-              theme.errorBuilder?.call(context, error) ??
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(error,
-                        style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                            fontSize: 12)),
-                  ),
+            FieldErrorText(error),
           ],
         );
       },
@@ -371,10 +423,13 @@ class DynamicGroupField extends StatelessWidget {
 }
 
 /// Renderer for autocomplete / typeahead fields.
-class DynamicAutocompleteField extends StatelessWidget {
+class DynamicAutocompleteField extends StatefulWidget {
   /// Creates an autocomplete field.
-  const DynamicAutocompleteField(
-      {super.key, required this.field, required this.controller});
+  const DynamicAutocompleteField({
+    super.key,
+    required this.field,
+    required this.controller,
+  });
 
   /// Field configuration.
   final FieldConfig field;
@@ -383,34 +438,109 @@ class DynamicAutocompleteField extends StatelessWidget {
   final DynamicFormController controller;
 
   @override
+  State<DynamicAutocompleteField> createState() =>
+      _DynamicAutocompleteFieldState();
+}
+
+class _DynamicAutocompleteFieldState extends State<DynamicAutocompleteField> {
+  final _text = TextEditingController();
+  late FieldRuntimeState _state;
+
+  FieldConfig get field => widget.field;
+
+  @override
+  void initState() {
+    super.initState();
+    _bind();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(DynamicAutocompleteField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(widget.controller.state(field.id), _state)) return;
+    _unbind();
+    _bind();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _sync();
+    });
+  }
+
+  @override
+  void dispose() {
+    _unbind();
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _bind() {
+    _state = widget.controller.state(field.id);
+    _state.value.addListener(_sync);
+    _state.options.addListener(_sync);
+  }
+
+  void _unbind() {
+    _state.value.removeListener(_sync);
+    _state.options.removeListener(_sync);
+  }
+
+  // Shows the label of the stored value, not the raw value itself.
+  void _sync() {
+    final value = _state.value.value;
+    final label =
+        _state.options.value
+            .where((o) => o.value == value)
+            .firstOrNull
+            ?.label ??
+        value?.toString() ??
+        '';
+    if (_text.text == label || _text.text == value) return;
+    _text.value = TextEditingValue(
+      text: label,
+      selection: TextSelection.collapsed(offset: label.length),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final state = controller.state(field.id);
+    final controller = widget.controller;
     return _FieldScope(
-      state: state,
+      field: field,
+      state: _state,
       builder: (context, value, error, enabled, options, loading) =>
           Autocomplete<OptionItem>(
-        displayStringForOption: (o) => o.label,
-        initialValue: TextEditingValue(text: value?.toString() ?? ''),
-        optionsBuilder: (text) {
-          if (text.text.isEmpty) return const Iterable<OptionItem>.empty();
-          final q = text.text.toLowerCase();
-          return options.where((o) => o.label.toLowerCase().contains(q));
-        },
-        onSelected: (o) => controller.setValue(field.id, o.value),
-        fieldViewBuilder: (context, textController, focusNode, onSubmit) =>
-            TextField(
-          controller: textController,
-          focusNode: focusNode,
-          enabled: enabled,
-          decoration: buildFieldDecoration(context, field, controller,
-              errorText: error, suffix: const Icon(Icons.arrow_drop_down)),
-          onChanged: (v) {
-            // Free text is kept until an option is chosen.
-            controller.setValue(field.id, v.isEmpty ? null : v);
-          },
-          onSubmitted: (_) => onSubmit(),
-        ),
-      ),
+            textEditingController: _text,
+            focusNode: _state.focusNode,
+            displayStringForOption: (o) => o.label,
+            optionsBuilder: (text) {
+              if (!enabled || text.text.isEmpty) {
+                return const Iterable<OptionItem>.empty();
+              }
+              final q = text.text.toLowerCase();
+              return options.where(
+                (o) => o.enabled && o.label.toLowerCase().contains(q),
+              );
+            },
+            onSelected: (o) => controller.setValue(field.id, o.value),
+            fieldViewBuilder: (context, textController, focusNode, onSubmit) =>
+                TextField(
+                  controller: textController,
+                  focusNode: focusNode,
+                  enabled: _state.enabled.value,
+                  readOnly: field.readOnly,
+                  decoration: buildFieldDecoration(
+                    context,
+                    field,
+                    controller,
+                    errorText: error,
+                    suffix: const Icon(Icons.arrow_drop_down),
+                  ),
+                  // Free text is kept until an option is chosen.
+                  onChanged: (v) =>
+                      controller.setValue(field.id, v.isEmpty ? null : v),
+                  onSubmitted: (_) => onSubmit(),
+                ),
+          ),
     );
   }
 }

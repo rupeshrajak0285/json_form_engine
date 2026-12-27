@@ -20,7 +20,7 @@ class ValidatorConfig {
     return ValidatorConfig(
       type: map['type']?.toString() ?? 'custom',
       value: map['value'],
-      message: map['message'] as String?,
+      message: map['message']?.toString(),
       params: Map<String, dynamic>.from(map)
         ..remove('type')
         ..remove('value')

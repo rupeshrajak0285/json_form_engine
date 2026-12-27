@@ -12,7 +12,7 @@ class ValidatorRegistry {
   const ValidatorRegistry._();
 
   static final Map<String, FieldValidator Function(ValidatorConfig)>
-      _factories = {
+  _factories = {
     'required': RequiredValidator.new,
     'email': EmailValidator.new,
     'phone': PhoneValidator.new,
@@ -32,15 +32,18 @@ class ValidatorRegistry {
 
   /// Registers (or overrides) a validator factory usable from JSON by name.
   static void register(
-          String type, FieldValidator Function(ValidatorConfig) factory) =>
-      _factories[type] = factory;
+    String type,
+    FieldValidator Function(ValidatorConfig) factory,
+  ) => _factories[type] = factory;
 
   /// Builds a validator from config; unknown types return `null` and are
   /// skipped (logged via assert in debug mode).
   static FieldValidator? build(ValidatorConfig config) {
     final factory = _factories[config.type];
-    assert(factory != null || config.type == 'custom',
-        'Unknown validator type "${config.type}". Register it first.');
+    assert(
+      factory != null || config.type == 'custom',
+      'Unknown validator type "${config.type}". Register it first.',
+    );
     return factory?.call(config);
   }
 }

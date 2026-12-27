@@ -42,6 +42,13 @@ class FormLocalizations {
       'selectImage': 'Select image',
       'selectFile': 'Select file',
       'remove': 'Remove',
+      'ok': 'OK',
+      'show': 'Show',
+      'hide': 'Hide',
+      'add': 'Add',
+      'invalidItems': 'Fix the errors in this list',
+      'asyncFailed': 'Could not check this field. Try again.',
+      'optionsFailed': 'Could not load options. Tap to retry.',
     },
     'hi': {
       'required': 'यह फ़ील्ड आवश्यक है',
@@ -73,6 +80,13 @@ class FormLocalizations {
       'selectImage': 'छवि चुनें',
       'selectFile': 'फ़ाइल चुनें',
       'remove': 'हटाएँ',
+      'ok': 'ठीक है',
+      'show': 'दिखाएँ',
+      'hide': 'छिपाएँ',
+      'add': 'जोड़ें',
+      'invalidItems': 'इस सूची की त्रुटियाँ ठीक करें',
+      'asyncFailed': 'इस फ़ील्ड की जाँच नहीं हो सकी। फिर कोशिश करें।',
+      'optionsFailed': 'विकल्प लोड नहीं हुए। फिर कोशिश के लिए टैप करें।',
     },
     'ar': {
       'required': 'هذا الحقل مطلوب',
@@ -103,6 +117,13 @@ class FormLocalizations {
       'selectImage': 'اختر صورة',
       'selectFile': 'اختر ملفًا',
       'remove': 'إزالة',
+      'ok': 'موافق',
+      'show': 'إظهار',
+      'hide': 'إخفاء',
+      'add': 'إضافة',
+      'invalidItems': 'صحّح الأخطاء في هذه القائمة',
+      'asyncFailed': 'تعذر التحقق من هذا الحقل. حاول مرة أخرى.',
+      'optionsFailed': 'تعذر تحميل الخيارات. اضغط لإعادة المحاولة.',
     },
     'es': {
       'required': 'Este campo es obligatorio',
@@ -133,6 +154,14 @@ class FormLocalizations {
       'selectImage': 'Seleccionar imagen',
       'selectFile': 'Seleccionar archivo',
       'remove': 'Quitar',
+      'ok': 'Aceptar',
+      'show': 'Mostrar',
+      'hide': 'Ocultar',
+      'add': 'Añadir',
+      'invalidItems': 'Corrige los errores de esta lista',
+      'asyncFailed': 'No se pudo comprobar este campo. Inténtalo de nuevo.',
+      'optionsFailed':
+          'No se pudieron cargar las opciones. Toca para reintentar.',
     },
     'fr': {
       'required': 'Ce champ est obligatoire',
@@ -164,6 +193,14 @@ class FormLocalizations {
       'selectImage': 'Sélectionner une image',
       'selectFile': 'Sélectionner un fichier',
       'remove': 'Retirer',
+      'ok': 'OK',
+      'show': 'Afficher',
+      'hide': 'Masquer',
+      'add': 'Ajouter',
+      'invalidItems': 'Corrigez les erreurs de cette liste',
+      'asyncFailed': 'Impossible de vérifier ce champ. Réessayez.',
+      'optionsFailed':
+          'Impossible de charger les options. Touchez pour réessayer.',
     },
     'de': {
       'required': 'Dieses Feld ist erforderlich',
@@ -195,6 +232,15 @@ class FormLocalizations {
       'selectImage': 'Bild auswählen',
       'selectFile': 'Datei auswählen',
       'remove': 'Entfernen',
+      'ok': 'OK',
+      'show': 'Anzeigen',
+      'hide': 'Ausblenden',
+      'add': 'Hinzufügen',
+      'invalidItems': 'Beheben Sie die Fehler in dieser Liste',
+      'asyncFailed':
+          'Dieses Feld konnte nicht geprüft werden. Bitte erneut versuchen.',
+      'optionsFailed':
+          'Optionen konnten nicht geladen werden. Zum Wiederholen tippen.',
     },
   };
 
@@ -205,7 +251,8 @@ class FormLocalizations {
 
   /// Resolves [key], replacing `{value}` with [value] when provided.
   String message(String key, {Object? value}) {
-    final raw = _custom[locale]?[key] ??
+    final raw =
+        _custom[locale]?[key] ??
         _builtIn[locale]?[key] ??
         _custom['en']?[key] ??
         _builtIn['en']![key] ??

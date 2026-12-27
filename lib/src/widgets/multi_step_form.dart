@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../controllers/dynamic_form_controller.dart';
+import '../models/field_config.dart';
+import '../models/field_type.dart';
 import '../models/form_config.dart';
-import 'field_wrapper.dart';
+import 'field_grid.dart';
 
 /// Wizard renderer used automatically when the JSON has a `steps` list.
 ///
@@ -33,9 +35,17 @@ class MultiStepForm extends StatefulWidget {
 class _MultiStepFormState extends State<MultiStepForm> {
   int _current = 0;
 
+  Iterable<FieldConfig> _leaves(List<FieldConfig> fields) sync* {
+    for (final f in fields) {
+      yield f;
+      // Repeater rows are validated by the repeater itself.
+      if (f.type != FieldType.repeater) yield* _leaves(f.fields);
+    }
+  }
+
   bool _validateStep(int index) {
     var valid = true;
-    for (final f in widget.config.steps[index].fields) {
+    for (final f in _leaves(widget.config.steps[index].fields)) {
       if (widget.controller.hasField(f.id) &&
           widget.controller.validateField(f.id) != null) {
         valid = false;
@@ -44,19 +54,38 @@ class _MultiStepFormState extends State<MultiStepForm> {
     return valid;
   }
 
-  void _next() {
+  Future<void> _next() async {
     if (!_validateStep(_current)) return;
     if (_current < widget.config.steps.length - 1) {
       setState(() => _current++);
-    } else {
-      widget.controller.submit();
+      return;
     }
+    final controller = widget.controller;
+    final data = controller.hasAsyncValidators
+        ? await controller.submitAsync()
+        : controller.submit();
+    if (data != null || !mounted) return;
+    // Show the first step that still has an error.
+    final errors = controller.getErrors();
+    final step = widget.config.steps.indexWhere(
+      (s) => _leaves(s.fields).any((f) => errors[f.id] != null),
+    );
+    if (step >= 0 && step != _current) setState(() => _current = step);
+  }
+
+  @override
+  void didUpdateWidget(MultiStepForm oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // New JSON may have fewer steps.
+    _current = _current.clamp(0, widget.config.steps.length - 1);
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = widget.controller.l10n;
     return Stepper(
+      // Stepper cannot change its number of steps in place.
+      key: ValueKey(widget.config.steps.length),
       currentStep: _current,
       onStepContinue: _next,
       onStepCancel: _current > 0 ? () => setState(() => _current--) : null,
@@ -68,11 +97,17 @@ class _MultiStepFormState extends State<MultiStepForm> {
         padding: const EdgeInsets.only(top: 16),
         child: Row(
           children: [
-            FilledButton(
-              onPressed: details.onStepContinue,
-              child: Text(_current == widget.config.steps.length - 1
-                  ? l10n.message('submit')
-                  : l10n.message('next')),
+            ValueListenableBuilder<bool>(
+              valueListenable: widget.controller.submitting,
+              builder: (context, busy, child) => FilledButton(
+                onPressed: busy ? null : details.onStepContinue,
+                child: child,
+              ),
+              child: Text(
+                _current == widget.config.steps.length - 1
+                    ? widget.config.submitLabel ?? l10n.message('submit')
+                    : l10n.message('next'),
+              ),
             ),
             const SizedBox(width: 8),
             if (details.onStepCancel != null)
@@ -92,14 +127,10 @@ class _MultiStepFormState extends State<MultiStepForm> {
                 : null,
             isActive: i <= _current,
             state: i < _current ? StepState.complete : StepState.indexed,
-            content: Column(
-              children: [
-                for (final f in widget.config.steps[i].fields)
-                  FieldWrapper(
-                      key: ValueKey(f.id),
-                      field: f,
-                      controller: widget.controller),
-              ],
+            content: FieldGrid(
+              fields: widget.config.steps[i].fields,
+              controller: widget.controller,
+              columns: widget.config.columns,
             ),
           ),
       ],

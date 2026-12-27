@@ -1,3 +1,5 @@
+import '../utils/json_utils.dart';
+
 /// A selectable option for dropdowns, radio groups, chips, etc.
 class OptionItem {
   /// Creates an option.
@@ -17,8 +19,8 @@ class OptionItem {
       return OptionItem(
         label: map['label']?.toString() ?? map['value']?.toString() ?? '',
         value: map['value'],
-        enabled: map['enabled'] as bool? ?? true,
-        icon: map['icon'] as String?,
+        enabled: asJsonBool(map['enabled']) ?? true,
+        icon: map['icon']?.toString(),
         extra: Map<String, dynamic>.from(map['extra'] as Map? ?? const {}),
       );
     }

@@ -37,10 +37,7 @@ void main() {
                 'id': 's',
                 'min': 5,
                 'max': 50,
-                'visibleWhen': {
-                  'field': 'a',
-                  'operator': 'isNotEmpty',
-                }
+                'visibleWhen': {'field': 'a', 'operator': 'isNotEmpty'},
               },
             ],
           },
@@ -61,6 +58,7 @@ void main() {
 
     test('throws on non-object JSON', () {
       expect(() => FormParser.parse('[1,2]'), throwsFormatException);
+      expect(() => FormParser.parse('42'), throwsFormatException);
     });
   });
 }

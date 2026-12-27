@@ -3,14 +3,17 @@ import 'package:flutter/material.dart';
 import '../builders/field_factory.dart';
 import '../controllers/dynamic_form_controller.dart';
 import '../fields/date_time_fields.dart';
+import '../fields/field_label.dart';
 import '../fields/media_fields.dart';
 import '../fields/misc_fields.dart';
+import '../fields/repeater_field.dart';
 import '../fields/selection_fields.dart';
 import '../fields/slider_fields.dart';
 import '../fields/text_fields.dart';
 import '../models/field_config.dart';
 import '../models/field_type.dart';
 import '../theme/dynamic_form_theme.dart';
+import 'field_grid.dart';
 
 /// Wraps a single field: resolves its renderer, applies visibility (with a
 /// fade/size animation), margin/padding/size, and semantic labels.
@@ -18,8 +21,11 @@ import '../theme/dynamic_form_theme.dart';
 /// Listens **only** to this field's notifiers — sibling fields never rebuild.
 class FieldWrapper extends StatelessWidget {
   /// Creates a wrapper for [field].
-  const FieldWrapper(
-      {super.key, required this.field, required this.controller});
+  const FieldWrapper({
+    super.key,
+    required this.field,
+    required this.controller,
+  });
 
   /// Field configuration.
   final FieldConfig field;
@@ -92,26 +98,29 @@ class FieldWrapper extends StatelessWidget {
         return ExpansionTile(
           title: Text(field.label ?? ''),
           initiallyExpanded: field.ex<bool>('expanded') ?? false,
-          childrenPadding: const EdgeInsets.only(left: 8, bottom: 8),
+          childrenPadding: const EdgeInsets.fromLTRB(8, 8, 0, 8),
           children: [
-            for (final child in field.fields)
-              FieldWrapper(field: child, controller: controller),
+            FieldGrid(
+              fields: field.fields,
+              controller: controller,
+              columns: field.extra['columns'],
+            ),
           ],
         );
       case FieldType.group:
         return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (field.label != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(field.label!,
-                    style: Theme.of(context).textTheme.titleSmall),
-              ),
-            for (final child in field.fields)
-              FieldWrapper(field: child, controller: controller),
+            FieldLabel(field: field),
+            FieldGrid(
+              fields: field.fields,
+              controller: controller,
+              columns: field.extra['columns'],
+            ),
           ],
         );
+      case FieldType.repeater:
+        return DynamicRepeaterField(field: field, controller: controller);
       case FieldType.image:
       case FieldType.camera:
         return DynamicImageField(field: field, controller: controller);
@@ -125,9 +134,25 @@ class FieldWrapper extends StatelessWidget {
     }
   }
 
+  bool get _isStatic => const {
+    FieldType.label,
+    FieldType.divider,
+    FieldType.spacer,
+    FieldType.sectionHeader,
+  }.contains(field.type);
+
   @override
   Widget build(BuildContext context) {
-    if (field.type == FieldType.hidden || field.id.isEmpty) {
+    // Static decoration (label, divider, …) may come without an id.
+    if (field.id.isEmpty && _isStatic) {
+      return Padding(
+        padding:
+            field.margin ??
+            EdgeInsets.only(bottom: DynamicFormTheme.of(context).fieldSpacing),
+        child: _buildInner(context),
+      );
+    }
+    if (field.type == FieldType.hidden || !controller.hasField(field.id)) {
       return const SizedBox.shrink();
     }
     final theme = DynamicFormTheme.of(context);
@@ -138,7 +163,20 @@ class FieldWrapper extends StatelessWidget {
         duration: const Duration(milliseconds: 200),
         transitionBuilder: (child, animation) => FadeTransition(
           opacity: animation,
-          child: SizeTransition(sizeFactor: animation, child: child),
+          // Like SizeTransition, but clips only while animating: a floating
+          // label is painted slightly above its field.
+          child: AnimatedBuilder(
+            animation: animation,
+            builder: (context, child) => ClipRect(
+              clipBehavior: animation.isCompleted ? Clip.none : Clip.hardEdge,
+              child: Align(
+                alignment: const AlignmentDirectional(-1, 0),
+                heightFactor: animation.value,
+                child: child,
+              ),
+            ),
+            child: child,
+          ),
         ),
         child: visible ? child : const SizedBox.shrink(),
       ),

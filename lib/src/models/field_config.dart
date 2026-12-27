@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import '../expressions/form_expression.dart';
+import '../utils/json_utils.dart';
 import 'condition.dart';
 import 'field_style.dart';
 import 'field_type.dart';
@@ -10,8 +12,11 @@ import 'validator_config.dart';
 ///
 /// Receives the field id and the current form data so dependent lookups
 /// (state list depending on selected country) are possible.
-typedef OptionsLoader = Future<List<OptionItem>> Function(
-    String fieldId, Map<String, dynamic> formData);
+typedef OptionsLoader =
+    Future<List<OptionItem>> Function(
+      String fieldId,
+      Map<String, dynamic> formData,
+    );
 
 /// Immutable configuration of a single form field, parsed from JSON.
 class FieldConfig {
@@ -50,6 +55,7 @@ class FieldConfig {
     this.requiredWhen,
     this.fields = const [],
     this.styleConfig,
+    this.compute,
     this.extra = const {},
   });
 
@@ -61,13 +67,14 @@ class FieldConfig {
         final m = Map<String, dynamic>.from(raw);
         double d(String k) => (m[k] as num?)?.toDouble() ?? 0;
         return EdgeInsets.fromLTRB(
-            d('left'), d('top'), d('right'), d('bottom'));
+          d('left'),
+          d('top'),
+          d('right'),
+          d('bottom'),
+        );
       }
       return null;
     }
-
-    Condition? cond(Object? raw) =>
-        raw is Map ? Condition.fromJson(Map<String, dynamic>.from(raw)) : null;
 
     // `decoration` and `style` maps are merged into one style config
     // (style wins on conflicts).
@@ -78,7 +85,12 @@ class FieldConfig {
         ...Map<String, dynamic>.from(json['style'] as Map),
     };
 
-    final known = {
+    final rawType = json['type']?.toString() ?? 'text';
+    final type = FieldType.fromString(rawType);
+    final compute = json['compute']?.toString().trim() ?? '';
+
+    const known = {
+      'compute',
       'style',
       'decoration',
       'id',
@@ -120,46 +132,54 @@ class FieldConfig {
     return FieldConfig(
       id: json['id']?.toString() ?? json['key']?.toString() ?? '',
       name: json['name']?.toString(),
-      type: FieldType.fromString(json['type']?.toString() ?? 'text'),
-      label: json['label'] as String?,
-      hint: json['hint'] as String?,
-      helperText: json['helperText'] as String?,
+      type: type,
+      label: json['label']?.toString(),
+      hint: json['hint']?.toString(),
+      helperText: json['helperText']?.toString(),
       initialValue: json['initialValue'],
       defaultValue: json['defaultValue'],
-      required: json['required'] as bool? ?? false,
-      enabled: json['enabled'] as bool? ?? true,
-      readOnly: json['readOnly'] as bool? ?? false,
-      visible: json['visible'] as bool? ?? true,
-      autofocus: json['autofocus'] as bool? ?? false,
-      obscureText: json['obscureText'] as bool? ?? false,
-      maxLength: (json['maxLength'] as num?)?.toInt(),
-      minLength: (json['minLength'] as num?)?.toInt(),
-      regex: json['regex'] as String?,
-      keyboardType: json['keyboardType'] as String?,
-      textInputAction: json['textInputAction'] as String?,
-      prefixIcon: json['prefixIcon'] as String?,
-      suffixIcon: json['suffixIcon'] as String?,
+      required: asJsonBool(json['required']) ?? false,
+      enabled: asJsonBool(json['enabled']) ?? true,
+      readOnly: asJsonBool(json['readOnly']) ?? false,
+      visible: asJsonBool(json['visible']) ?? true,
+      autofocus: asJsonBool(json['autofocus']) ?? false,
+      obscureText: asJsonBool(json['obscureText']) ?? false,
+      maxLength: asJsonNum(json['maxLength'])?.toInt(),
+      minLength: asJsonNum(json['minLength'])?.toInt(),
+      regex: json['regex']?.toString(),
+      keyboardType: json['keyboardType']?.toString(),
+      textInputAction: json['textInputAction']?.toString(),
+      prefixIcon: json['prefixIcon']?.toString(),
+      suffixIcon: json['suffixIcon']?.toString(),
       padding: edge(json['padding']),
       margin: edge(json['margin']),
-      width: (json['width'] as num?)?.toDouble(),
-      height: (json['height'] as num?)?.toDouble(),
+      width: asJsonNum(json['width'])?.toDouble(),
+      height: asJsonNum(json['height'])?.toDouble(),
       validators: (json['validators'] as List? ?? const [])
           .map(ValidatorConfig.fromJson)
           .toList(),
       options: ((json['items'] ?? json['options']) as List? ?? const [])
           .map(OptionItem.fromJson)
           .toList(),
-      optionsUrl: json['optionsUrl'] as String?,
-      visibleWhen: cond(json['visibleWhen']),
-      enabledWhen: cond(json['enabledWhen']),
-      requiredWhen: cond(json['requiredWhen']),
+      optionsUrl: json['optionsUrl']?.toString(),
+      visibleWhen: Condition.tryParse(json['visibleWhen']),
+      enabledWhen: Condition.tryParse(json['enabledWhen']),
+      requiredWhen: Condition.tryParse(json['requiredWhen']),
       fields: (json['fields'] as List? ?? const [])
           .map((e) => FieldConfig.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList(),
-      styleConfig:
-          styleRaw.isEmpty ? null : FieldStyleConfig.fromJson(styleRaw),
-      extra: Map<String, dynamic>.from(json)
-        ..removeWhere((k, _) => known.contains(k)),
+      styleConfig: styleRaw.isEmpty
+          ? null
+          : FieldStyleConfig.fromJson(styleRaw),
+      compute: compute.isEmpty ? null : FormExpression.parse(compute),
+      extra: {
+        // An unknown type names a custom widget directly:
+        // {"type": "map_picker"} finds registerCustom('map_picker', ...).
+        if (type == FieldType.custom && rawType != 'custom')
+          'customType': rawType,
+        for (final e in json.entries)
+          if (!known.contains(e.key)) e.key: e.value,
+      },
     );
   }
 
@@ -263,6 +283,15 @@ class FieldConfig {
   /// Per-field appearance override (parsed from `style` / `decoration`).
   final FieldStyleConfig? styleConfig;
 
+  /// Calculates this field's value from other fields
+  /// (`"compute": "price * qty"`). The value updates automatically.
+  final FormExpression? compute;
+
+  /// Whether a [FieldType.group] stores its children as a nested map
+  /// (`"nested": true`) instead of flat keys.
+  bool get isNested =>
+      type == FieldType.group && (asJsonBool(extra['nested']) ?? false);
+
   /// Type-specific extras (min, max, divisions, rows, length, colors…).
   final Map<String, dynamic> extra;
 
@@ -272,6 +301,12 @@ class FieldConfig {
     if (v is T) return v;
     if (T == double && v is num) return v.toDouble() as T;
     if (T == int && v is num) return v.toInt() as T;
+    if (T == bool) return asJsonBool(v) as T?;
+    if (v is String && (T == double || T == int || T == num)) {
+      final n = asJsonNum(v);
+      if (n == null) return null;
+      return (T == double ? n.toDouble() : (T == int ? n.toInt() : n)) as T;
+    }
     return null;
   }
 
@@ -282,41 +317,41 @@ class FieldConfig {
     bool? visible,
     List<OptionItem>? options,
     List<ValidatorConfig>? validators,
-  }) =>
-      FieldConfig(
-        id: id,
-        name: name,
-        type: type,
-        label: label,
-        hint: hint,
-        helperText: helperText,
-        initialValue: initialValue,
-        defaultValue: defaultValue,
-        required: required ?? this.required,
-        enabled: enabled ?? this.enabled,
-        readOnly: readOnly,
-        visible: visible ?? this.visible,
-        autofocus: autofocus,
-        obscureText: obscureText,
-        maxLength: maxLength,
-        minLength: minLength,
-        regex: regex,
-        keyboardType: keyboardType,
-        textInputAction: textInputAction,
-        prefixIcon: prefixIcon,
-        suffixIcon: suffixIcon,
-        padding: padding,
-        margin: margin,
-        width: width,
-        height: height,
-        validators: validators ?? this.validators,
-        options: options ?? this.options,
-        optionsUrl: optionsUrl,
-        visibleWhen: visibleWhen,
-        enabledWhen: enabledWhen,
-        requiredWhen: requiredWhen,
-        fields: fields,
-        styleConfig: styleConfig,
-        extra: extra,
-      );
+  }) => FieldConfig(
+    id: id,
+    name: name,
+    type: type,
+    label: label,
+    hint: hint,
+    helperText: helperText,
+    initialValue: initialValue,
+    defaultValue: defaultValue,
+    required: required ?? this.required,
+    enabled: enabled ?? this.enabled,
+    readOnly: readOnly,
+    visible: visible ?? this.visible,
+    autofocus: autofocus,
+    obscureText: obscureText,
+    maxLength: maxLength,
+    minLength: minLength,
+    regex: regex,
+    keyboardType: keyboardType,
+    textInputAction: textInputAction,
+    prefixIcon: prefixIcon,
+    suffixIcon: suffixIcon,
+    padding: padding,
+    margin: margin,
+    width: width,
+    height: height,
+    validators: validators ?? this.validators,
+    options: options ?? this.options,
+    optionsUrl: optionsUrl,
+    visibleWhen: visibleWhen,
+    enabledWhen: enabledWhen,
+    requiredWhen: requiredWhen,
+    fields: fields,
+    styleConfig: styleConfig,
+    compute: compute,
+    extra: extra,
+  );
 }

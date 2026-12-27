@@ -2,52 +2,45 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:json_form_engine/json_form_engine.dart';
 
 FormConfig _config() => FormParser.parse({
-      'id': 'f',
-      'fields': [
-        {
-          'type': 'text',
-          'id': 'name',
-          'defaultValue': 'anon',
-          'validators': ['required'],
-        },
-        {
-          'type': 'email',
-          'id': 'email',
-          'validators': ['required', 'email']
-        },
-        {
-          'type': 'dropdown',
-          'id': 'country',
-          'items': [
-            {'label': 'India', 'value': 'IN'},
-            {'label': 'USA', 'value': 'US'},
-          ],
-        },
-        {
-          'type': 'dropdown',
-          'id': 'state',
-          'visibleWhen': {
-            'field': 'country',
-            'operator': 'equals',
-            'value': 'IN'
-          },
-        },
-        {
-          'type': 'number',
-          'id': 'age',
-        },
-        {
-          'type': 'text',
-          'id': 'license',
-          'enabledWhen': {
-            'field': 'age',
-            'operator': 'greaterThanOrEqual',
-            'value': 18
-          },
-        },
-        {'type': 'hidden', 'id': 'source', 'initialValue': 'mobile'},
+  'id': 'f',
+  'fields': [
+    {
+      'type': 'text',
+      'id': 'name',
+      'defaultValue': 'anon',
+      'validators': ['required'],
+    },
+    {
+      'type': 'email',
+      'id': 'email',
+      'validators': ['required', 'email'],
+    },
+    {
+      'type': 'dropdown',
+      'id': 'country',
+      'items': [
+        {'label': 'India', 'value': 'IN'},
+        {'label': 'USA', 'value': 'US'},
       ],
-    });
+    },
+    {
+      'type': 'dropdown',
+      'id': 'state',
+      'visibleWhen': {'field': 'country', 'operator': 'equals', 'value': 'IN'},
+    },
+    {'type': 'number', 'id': 'age'},
+    {
+      'type': 'text',
+      'id': 'license',
+      'enabledWhen': {
+        'field': 'age',
+        'operator': 'greaterThanOrEqual',
+        'value': 18,
+      },
+    },
+    {'type': 'hidden', 'id': 'source', 'initialValue': 'mobile'},
+  ],
+});
 
 void main() {
   late DynamicFormController c;
@@ -148,8 +141,10 @@ void main() {
       String? removed;
       c.onFieldAdded = (f) => added = f;
       c.onFieldRemoved = (id) => removed = id;
-      c.addField(FieldConfig.fromJson({'type': 'text', 'id': 'nick'}),
-          index: 1);
+      c.addField(
+        FieldConfig.fromJson({'type': 'text', 'id': 'nick'}),
+        index: 1,
+      );
       expect(added!.id, 'nick');
       expect(c.fieldOrder[1], 'nick');
       final rev = c.structureRevision.value;
@@ -192,11 +187,13 @@ void main() {
           return [const OptionItem(label: 'Delhi', value: 'DL')];
         },
       );
-      ctrl.attach(FormParser.parse({
-        'fields': [
-          {'type': 'dropdown', 'id': 'city', 'optionsUrl': '/api/cities'},
-        ],
-      }));
+      ctrl.attach(
+        FormParser.parse({
+          'fields': [
+            {'type': 'dropdown', 'id': 'city', 'optionsUrl': '/api/cities'},
+          ],
+        }),
+      );
       await Future<void>.delayed(Duration.zero);
       expect(loaderCalls, contains('city'));
       expect(ctrl.state('city').options.value.single.value, 'DL');
@@ -206,26 +203,29 @@ void main() {
     test('dependsOn clears value and reloads', () async {
       var round = 0;
       final ctrl = DynamicFormController(
-        optionsLoader: (id, data) async =>
-            [OptionItem(label: 'opt${++round}', value: round)],
-      );
-      ctrl.attach(FormParser.parse({
-        'fields': [
-          {
-            'type': 'dropdown',
-            'id': 'country',
-            'items': [
-              {'label': 'India', 'value': 'IN'}
-            ],
-          },
-          {
-            'type': 'dropdown',
-            'id': 'state',
-            'optionsUrl': '/api/states',
-            'dependsOn': ['country'],
-          },
+        optionsLoader: (id, data) async => [
+          OptionItem(label: 'opt${++round}', value: round),
         ],
-      }));
+      );
+      ctrl.attach(
+        FormParser.parse({
+          'fields': [
+            {
+              'type': 'dropdown',
+              'id': 'country',
+              'items': [
+                {'label': 'India', 'value': 'IN'},
+              ],
+            },
+            {
+              'type': 'dropdown',
+              'id': 'state',
+              'optionsUrl': '/api/states',
+              'dependsOn': ['country'],
+            },
+          ],
+        }),
+      );
       await Future<void>.delayed(Duration.zero);
       ctrl.setValue('state', 1);
       ctrl.setValue('country', 'IN');

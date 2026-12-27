@@ -7,39 +7,56 @@ import '../theme/dynamic_form_theme.dart';
 import '../utils/field_utils.dart';
 
 /// Resolves the effective [FieldStyleConfig] for a field by merging, in
-/// order of increasing precedence: the app theme default, the form-level
-/// `style`, and the field's own `style` / `decoration`.
+/// order of increasing precedence: the app theme default, the light / dark
+/// palette of the form theme, the form-level `style`, and the field's own
+/// `style` / `decoration`.
 FieldStyleConfig resolveFieldStyle(
   BuildContext context,
   FieldConfig field,
   DynamicFormController controller,
 ) {
-  final theme = DynamicFormTheme.of(context);
+  final scheme = Theme.of(context).colorScheme;
+  final config = controller.config;
   return FieldStyleConfig.merge([
-    theme.defaultFieldStyle,
-    controller.config?.style,
-    field.styleConfig,
+    for (final layer in [
+      DynamicFormTheme.of(context).defaultFieldStyle,
+      config?.theme?.palette(scheme.brightness).style,
+      config?.style,
+      field.styleConfig,
+    ])
+      layer?.resolve(scheme),
   ]);
 }
 
+/// Rounded border whose floating label sits inside the fill, not on the edge.
+class _FilledInputBorder extends OutlineInputBorder {
+  const _FilledInputBorder({required super.borderRadius})
+    : super(borderSide: BorderSide.none);
+
+  @override
+  bool get isOutline => false;
+}
+
 InputBorder _border(
-    FieldStyleVariant variant, double radius, Color? color, double width) {
-  final side = color == null
-      ? BorderSide(width: width)
-      : BorderSide(color: color, width: width);
+  FieldStyleVariant variant,
+  double radius,
+  Color color,
+  double width,
+) {
+  final side = BorderSide(color: color, width: width);
   switch (variant) {
     case FieldStyleVariant.underline:
       return UnderlineInputBorder(borderSide: side);
     case FieldStyleVariant.filled:
-      return OutlineInputBorder(
-          borderRadius: BorderRadius.circular(radius),
-          borderSide: BorderSide.none);
+      return _FilledInputBorder(borderRadius: BorderRadius.circular(radius));
     case FieldStyleVariant.none:
       return InputBorder.none;
     case FieldStyleVariant.outlined:
     case FieldStyleVariant.rounded:
       return OutlineInputBorder(
-          borderRadius: BorderRadius.circular(radius), borderSide: side);
+        borderRadius: BorderRadius.circular(radius),
+        borderSide: side,
+      );
   }
 }
 
@@ -62,10 +79,14 @@ InputDecoration buildFieldDecoration(
     helperText: field.helperText,
     errorText: errorText,
     isDense: style.dense ?? theme.dense,
+    // `prefix` / `suffix` are fixed texts such as a currency or unit.
+    prefixText: field.ex<String>('prefix'),
+    suffixText: field.ex<String>('suffix'),
     prefixIcon: FieldUtils.icon(field.prefixIcon) != null
         ? Icon(FieldUtils.icon(field.prefixIcon))
         : null,
-    suffixIcon: suffix ??
+    suffixIcon:
+        suffix ??
         (FieldUtils.icon(field.suffixIcon) != null
             ? Icon(FieldUtils.icon(field.suffixIcon))
             : null),
@@ -74,30 +95,44 @@ InputDecoration buildFieldDecoration(
   if (style.isNotEmpty) {
     final variant = style.variant;
     if (variant != null) {
-      final radius = style.borderRadius ??
+      final radius =
+          style.borderRadius ??
           switch (variant) {
             FieldStyleVariant.rounded => 28.0,
             FieldStyleVariant.filled => 12.0,
             _ => 8.0,
           };
       final width = style.borderWidth ?? 1;
-      final base = _border(variant, radius, style.borderColor, width);
+      final base = _border(
+        variant,
+        radius,
+        style.borderColor ?? Theme.of(context).colorScheme.outline,
+        width,
+      );
       final focused = _border(
-          variant,
-          radius,
-          style.focusedBorderColor ?? Theme.of(context).colorScheme.primary,
-          width + 1);
-      final error =
-          _border(variant, radius, Theme.of(context).colorScheme.error, width);
+        variant,
+        radius,
+        style.focusedBorderColor ?? Theme.of(context).colorScheme.primary,
+        width + 1,
+      );
+      final error = _border(
+        variant,
+        radius,
+        Theme.of(context).colorScheme.error,
+        width,
+      );
       decoration = decoration.copyWith(
         border: base,
         enabledBorder: base,
-        focusedBorder:
-            variant == FieldStyleVariant.none ? InputBorder.none : focused,
-        errorBorder:
-            variant == FieldStyleVariant.none ? InputBorder.none : error,
-        focusedErrorBorder:
-            variant == FieldStyleVariant.none ? InputBorder.none : error,
+        focusedBorder: variant == FieldStyleVariant.none
+            ? InputBorder.none
+            : focused,
+        errorBorder: variant == FieldStyleVariant.none
+            ? InputBorder.none
+            : error,
+        focusedErrorBorder: variant == FieldStyleVariant.none
+            ? InputBorder.none
+            : error,
         filled: variant == FieldStyleVariant.filled || style.fillColor != null,
       );
     }

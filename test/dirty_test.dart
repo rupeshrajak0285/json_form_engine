@@ -14,17 +14,19 @@ void main() {
     late DynamicFormController c;
     setUp(() {
       c = DynamicFormController();
-      c.attach(FormParser.parse(const {
-        'fields': [
-          {'type': 'text', 'id': 'name', 'defaultValue': 'anon'},
-          {
-            'type': 'chips',
-            'id': 'tags',
-            'multiple': true,
-            'items': ['a', 'b']
-          },
-        ],
-      }));
+      c.attach(
+        FormParser.parse(const {
+          'fields': [
+            {'type': 'text', 'id': 'name', 'defaultValue': 'anon'},
+            {
+              'type': 'chips',
+              'id': 'tags',
+              'multiple': true,
+              'items': ['a', 'b'],
+            },
+          ],
+        }),
+      );
     });
     tearDown(() => c.dispose());
 
@@ -73,38 +75,44 @@ void main() {
     setUp(() => controller = DynamicFormController());
     tearDown(() => controller.dispose());
 
-    Future<void> pumpWithRoute(WidgetTester tester, Object json,
-        {bool? confirmDiscard}) async {
-      await tester.pumpWidget(MaterialApp(
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: Center(
-              child: ElevatedButton(
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => Scaffold(
-                      appBar: AppBar(title: const Text('Form')),
-                      body: DynamicForm(
-                        controller: controller,
-                        json: json,
-                        confirmDiscard: confirmDiscard,
+    Future<void> pumpWithRoute(
+      WidgetTester tester,
+      Object json, {
+      bool? confirmDiscard,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => Scaffold(
+                        appBar: AppBar(title: const Text('Form')),
+                        body: DynamicForm(
+                          controller: controller,
+                          json: json,
+                          confirmDiscard: confirmDiscard,
+                        ),
                       ),
                     ),
                   ),
+                  child: const Text('Open'),
                 ),
-                child: const Text('Open'),
               ),
             ),
           ),
         ),
-      ));
+      );
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
     }
 
-    testWidgets('typing then back shows dialog; cancel stays, discard pops',
-        (tester) async {
+    testWidgets('typing then back shows dialog; cancel stays, discard pops', (
+      tester,
+    ) async {
       await pumpWithRoute(tester, _guardedJson);
       await tester.enterText(find.byType(TextField), 'draft');
       await tester.pump();
@@ -131,8 +139,9 @@ void main() {
       expect(find.text('Open'), findsOneWidget);
     });
 
-    testWidgets('confirmDiscard false in JSON disables the guard',
-        (tester) async {
+    testWidgets('confirmDiscard false in JSON disables the guard', (
+      tester,
+    ) async {
       await pumpWithRoute(tester, const {
         'confirmDiscard': false,
         'fields': [

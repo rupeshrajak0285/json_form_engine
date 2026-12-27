@@ -62,8 +62,9 @@ class MediaPickerAdapter {
         imageQuality: imageQuality,
         maxWidth: maxWidth,
         maxHeight: maxHeight,
-        preferredCameraDevice:
-            frontCamera ? CameraDevice.front : CameraDevice.rear,
+        preferredCameraDevice: frontCamera
+            ? CameraDevice.front
+            : CameraDevice.rear,
       );
       return [if (shot != null) await _withBytes(shot)];
     }
@@ -94,11 +95,12 @@ class MediaPickerAdapter {
     final video = await _picker.pickVideo(
       source: camera ? ImageSource.camera : ImageSource.gallery,
       maxDuration: maxDuration,
-      preferredCameraDevice:
-          frontCamera ? CameraDevice.front : CameraDevice.rear,
+      preferredCameraDevice: frontCamera
+          ? CameraDevice.front
+          : CameraDevice.rear,
     );
     return [
-      if (video != null) PickedMediaFile(path: video.path, name: video.name)
+      if (video != null) PickedMediaFile(path: video.path, name: video.name),
     ];
   }
 
@@ -116,12 +118,12 @@ class MediaPickerAdapter {
     if (multiple) {
       final files = await file_selector.openFiles(acceptedTypeGroups: groups);
       return [
-        for (final f in files) PickedMediaFile(path: f.path, name: f.name)
+        for (final f in files) PickedMediaFile(path: f.path, name: f.name),
       ];
     }
     final file = await file_selector.openFile(acceptedTypeGroups: groups);
     return [
-      if (file != null) PickedMediaFile(path: file.path, name: file.name)
+      if (file != null) PickedMediaFile(path: file.path, name: file.name),
     ];
   }
 
@@ -169,10 +171,10 @@ class _MediaScope extends StatelessWidget {
 }
 
 List<String> _asPathList(Object? value) => switch (value) {
-      null => const [],
-      List<dynamic> l => [for (final e in l) e.toString()],
-      _ => [value.toString()],
-    };
+  null => const [],
+  List<dynamic> l => [for (final e in l) e.toString()],
+  _ => [value.toString()],
+};
 
 /// Built-in renderer for the `image` and `camera` field types: gallery
 /// and/or camera picking with thumbnail previews, multi-image support and
@@ -193,8 +195,11 @@ List<String> _asPathList(Object? value) => switch (value) {
 /// - `previewSize`: thumbnail side in logical pixels (default 72)
 class DynamicImageField extends StatelessWidget {
   /// Creates an image/camera field.
-  const DynamicImageField(
-      {super.key, required this.field, required this.controller});
+  const DynamicImageField({
+    super.key,
+    required this.field,
+    required this.controller,
+  });
 
   /// Field configuration.
   final FieldConfig field;
@@ -281,14 +286,21 @@ class DynamicImageField extends StatelessWidget {
   void _remove(String path, List<String> current) {
     if (_multiple) {
       controller.setValue(
-          field.id, [...current]..removeWhere((p) => p == path));
+        field.id,
+        [...current]..removeWhere((p) => p == path),
+      );
     } else {
       controller.setValue(field.id, null);
     }
   }
 
-  Widget _thumb(BuildContext context, String path, double size, bool enabled,
-      List<String> current) {
+  Widget _thumb(
+    BuildContext context,
+    String path,
+    double size,
+    bool enabled,
+    List<String> current,
+  ) {
     final radius = BorderRadius.circular(8);
     Widget preview;
     if (_video) {
@@ -299,13 +311,18 @@ class DynamicImageField extends StatelessWidget {
     } else {
       final cached = _MediaCache.bytes[path];
       if (cached != null) {
-        preview =
-            Image.memory(cached, fit: BoxFit.cover, gaplessPlayback: true);
+        preview = Image.memory(
+          cached,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+        );
       } else if (path.startsWith('http')) {
-        preview = Image.network(path,
-            fit: BoxFit.cover,
-            errorBuilder: (context, _, __) =>
-                const Icon(Icons.broken_image_outlined));
+        preview = Image.network(
+          path,
+          fit: BoxFit.cover,
+          errorBuilder: (context, _, __) =>
+              const Icon(Icons.broken_image_outlined),
+        );
       } else {
         preview = FutureBuilder<Uint8List>(
           future: XFile(path).readAsBytes(),
@@ -315,7 +332,8 @@ class DynamicImageField extends StatelessWidget {
                   snap.hasError
                       ? Icons.broken_image_outlined
                       : Icons.image_outlined,
-                  color: Theme.of(context).colorScheme.outline),
+                  color: Theme.of(context).colorScheme.outline,
+                ),
         );
       }
     }
@@ -358,7 +376,8 @@ class DynamicImageField extends StatelessWidget {
         final paths = _asPathList(value);
         final interactive = enabled && !field.readOnly;
         final maxImages = field.ex<int>('maxImages');
-        final canAdd = interactive &&
+        final canAdd =
+            interactive &&
             (paths.isEmpty ||
                 (_multiple && (maxImages == null || paths.length < maxImages)));
 
@@ -366,11 +385,17 @@ class DynamicImageField extends StatelessWidget {
           onTap: canAdd ? () => _pick(context, paths) : null,
           borderRadius: BorderRadius.circular(8),
           child: InputDecorator(
-            decoration: buildFieldDecoration(context, field, controller,
-                errorText: error,
-                suffix: Icon(_source == 'camera'
+            decoration: buildFieldDecoration(
+              context,
+              field,
+              controller,
+              errorText: error,
+              suffix: Icon(
+                _source == 'camera'
                     ? Icons.photo_camera_outlined
-                    : Icons.add_photo_alternate_outlined)),
+                    : Icons.add_photo_alternate_outlined,
+              ),
+            ),
             isEmpty: paths.isEmpty,
             child: paths.isEmpty
                 ? const Text('')
@@ -391,8 +416,8 @@ class DynamicImageField extends StatelessWidget {
                               height: size,
                               decoration: BoxDecoration(
                                 border: Border.all(
-                                    color:
-                                        Theme.of(context).colorScheme.outline),
+                                  color: Theme.of(context).colorScheme.outline,
+                                ),
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: const Icon(Icons.add),
@@ -421,8 +446,11 @@ class DynamicImageField extends StatelessWidget {
 /// - `mimeTypes`: allowed MIME types, e.g. `["application/pdf"]`
 class DynamicFileField extends StatelessWidget {
   /// Creates a file field.
-  const DynamicFileField(
-      {super.key, required this.field, required this.controller});
+  const DynamicFileField({
+    super.key,
+    required this.field,
+    required this.controller,
+  });
 
   /// Field configuration.
   final FieldConfig field;
@@ -448,7 +476,7 @@ class DynamicFileField extends StatelessWidget {
             ? null
             : [
                 for (final m in field.ex<List<dynamic>>('mimeTypes')!)
-                  m.toString()
+                  m.toString(),
               ],
       );
     } on Exception catch (e) {
@@ -473,7 +501,9 @@ class DynamicFileField extends StatelessWidget {
   void _remove(String path, List<String> current) {
     if (_multiple) {
       controller.setValue(
-          field.id, [...current]..removeWhere((p) => p == path));
+        field.id,
+        [...current]..removeWhere((p) => p == path),
+      );
     } else {
       controller.setValue(field.id, null);
     }
@@ -488,7 +518,8 @@ class DynamicFileField extends StatelessWidget {
         final paths = _asPathList(value);
         final interactive = enabled && !field.readOnly;
         final maxFiles = field.ex<int>('maxFiles');
-        final canAdd = interactive &&
+        final canAdd =
+            interactive &&
             (paths.isEmpty ||
                 (_multiple && (maxFiles == null || paths.length < maxFiles)));
 
@@ -496,8 +527,13 @@ class DynamicFileField extends StatelessWidget {
           onTap: canAdd ? () => _pick(paths) : null,
           borderRadius: BorderRadius.circular(8),
           child: InputDecorator(
-            decoration: buildFieldDecoration(context, field, controller,
-                errorText: error, suffix: const Icon(Icons.attach_file)),
+            decoration: buildFieldDecoration(
+              context,
+              field,
+              controller,
+              errorText: error,
+              suffix: const Icon(Icons.attach_file),
+            ),
             isEmpty: paths.isEmpty,
             child: paths.isEmpty
                 ? const Text('')
@@ -507,12 +543,17 @@ class DynamicFileField extends StatelessWidget {
                       for (final p in paths)
                         Row(
                           children: [
-                            const Icon(Icons.insert_drive_file_outlined,
-                                size: 20),
+                            const Icon(
+                              Icons.insert_drive_file_outlined,
+                              size: 20,
+                            ),
                             const SizedBox(width: 8),
                             Expanded(
-                              child: Text(_MediaCache.nameFor(p),
-                                  maxLines: 1, overflow: TextOverflow.ellipsis),
+                              child: Text(
+                                _MediaCache.nameFor(p),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                             if (interactive)
                               IconButton(
